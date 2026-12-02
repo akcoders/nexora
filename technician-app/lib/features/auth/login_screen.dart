@@ -9,6 +9,7 @@ import '../../core/i18n/t.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ui.dart';
 import 'auth_controller.dart';
+import 'forgot_password_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -50,22 +51,22 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void forgotPassword() => showDialog<void>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      icon: const Icon(LucideIcons.keyRound, color: AppColors.primary),
-      title: const T('Forgot your password?'),
-      content: const T(
-        'Passwords for field staff are managed by your administrator. Contact HR or your service manager to reset it.',
+  Future<void> forgotPassword() async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ForgotPasswordScreen(initialEmail: email.text.trim()),
       ),
-      actions: [
-        FilledButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const T('OK'),
-        ),
-      ],
-    ),
-  );
+    );
+    if (changed != true || !mounted) return;
+    password.clear();
+    setState(() => error = null);
+    showAppSnack(
+      context,
+      context.tr('Password changed. Sign in with your new password.'),
+      tone: Tone.success,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -162,7 +163,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             const SizedBox(height: 4),
                             const T(
-                              'Use your work email to view jobs, complaints and attendance.',
+                              'Use your work email to open your work, attendance and HR.',
                               style: TextStyle(
                                 color: AppColors.muted,
                                 fontSize: 13,
@@ -228,7 +229,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             Align(
                               alignment: Alignment.centerRight,
                               child: TextButton(
-                                onPressed: forgotPassword,
+                                onPressed: loading ? null : forgotPassword,
                                 child: const T('Forgot password?'),
                               ),
                             ),

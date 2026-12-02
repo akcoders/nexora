@@ -9,11 +9,14 @@ use App\Models\Premises;
 use App\Models\User;
 use App\Rules\AadhaarNumber;
 use App\Rules\IndianMobile;
+use App\Services\EmployeeExtraFields;
 use App\Services\EmployeeMasterOptions;
 use App\Services\IndiaLocations;
+use App\Services\UserPasswordService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -61,11 +64,11 @@ class EmployeeController extends Controller
         return view('employees.form', $this->formData());
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, UserPasswordService $passwords): RedirectResponse
     {
         abort_unless($request->user()->can('employees.create'), 403);
         $validated = $this->validateEmployee($request);
-        $temporaryPassword = Str::password(12);
+        $temporaryPassword = $passwords->defaultPassword();
 
         $user = DB::transaction(function () use ($request, $validated, $temporaryPassword): User {
             $user = User::create([
@@ -79,6 +82,7 @@ class EmployeeController extends Controller
                 'status' => $validated['user_status'],
                 'preferred_language' => $this->preferredLanguage($validated),
             ]);
+            $user->forceFill(['must_change_password' => true])->save();
             $user->assignRole($validated['role']);
             $user->premises()->sync($validated['premises'] ?? []);
             $user->employeeProfile()->create($this->profilePayload($request, $validated) + [
@@ -106,6 +110,8 @@ class EmployeeController extends Controller
             'recentLeaves' => $employee->leaveRequests()->with('leaveType')->latest()->limit(5)->get(),
             'recentVouchers' => $employee->expenseVouchers()->latest()->limit(5)->get(),
             'recentPayroll' => $employee->payrollEntries()->with('payrollRun')->latest()->limit(6)->get(),
+            'completion' => EmployeeExtraFields::completion($employee),
+            'mentor' => ($mentorId = data_get($employee->employeeProfile->performance_career, 'mentor_id')) ? User::find($mentorId) : null,
         ]);
     }
 
@@ -180,7 +186,7 @@ class EmployeeController extends Controller
         $notSelf = $employee ? [Rule::notIn([$employee->id])] : [];
         $money = ['nullable', 'numeric', 'min:0', 'max:10000000', 'decimal:0,2'];
         $mobile = new IndianMobile;
-        $addressKeys = 'array:line1,state,district,city,pin,country';
+        $addressKeys = 'array:line1,line2,state,district,city,pin,country';
 
         $rules = [
             'first_name' => ['required', 'string', 'min:2', 'max:120', $personName],
@@ -230,7 +236,8 @@ class EmployeeController extends Controller
                     $fail('Gross monthly salary cannot be less than the basic salary. Leave it 0 to auto-total the components.');
                 }
             }],
-            'identity_documents' => ['nullable', 'array:aadhaar,pan,passport,driving_licence,voter_id'],
+            'identity_documents' => ['nullable', 'array:aadhaar,pan,passport,passport_expiry,driving_licence,voter_id'],
+            'identity_documents.passport_expiry' => ['nullable', 'date', 'after:date_of_birth', 'before_or_equal:'.now()->addYears(20)->toDateString()],
             'identity_documents.aadhaar' => ['nullable', 'string', new AadhaarNumber],
             'identity_documents.pan' => ['nullable', 'string', 'regex:/^[A-Z]{3}[ABCFGHLJPTK][A-Z][0-9]{4}[A-Z]$/'],
             'identity_documents.passport' => ['nullable', 'string', 'regex:/^[A-PR-WY][1-9][0-9]{5}[1-9]$/'],
@@ -239,7 +246,8 @@ class EmployeeController extends Controller
             'current_address' => ['nullable', $addressKeys],
             'permanent_address' => ['nullable', $addressKeys],
             'company_accommodation_address' => ['nullable', $addressKeys],
-            'emergency_family' => ['required', 'array:emergency_name,relation,mobile,secondary_name,secondary_relation,secondary_mobile,dependents_count,dependents,contacts'],
+            'emergency_family' => ['required', 'array:emergency_name,relation,mobile,secondary_name,secondary_relation,secondary_mobile,dependents_count,dependents,contacts,spouse_name'],
+            'emergency_family.spouse_name' => ['exclude_unless:marital_status,married', 'nullable', 'string', 'max:120', $personName],
             'emergency_family.emergency_name' => ['required', 'string', 'max:120', $personName],
             'emergency_family.relation' => ['required', 'string', $in('relations', 'emergency_family.relation')],
             'emergency_family.mobile' => ['required', 'string', 'max:20', $mobile, 'different:phone'],
@@ -248,8 +256,10 @@ class EmployeeController extends Controller
             'emergency_family.secondary_mobile' => ['nullable', 'string', 'max:20', $mobile, 'different:phone', 'different:emergency_family.mobile', 'required_with:emergency_family.secondary_name'],
             'emergency_family.dependents_count' => ['required', 'integer', 'between:0,20'],
             'emergency_family.dependents' => ['nullable', 'array', 'max:20'],
-            'emergency_family.dependents.*' => ['array:name,gender,age'],
-            'emergency_family.dependents.*.name' => ['nullable', 'string', 'max:120', $personName, 'required_with:emergency_family.dependents.*.gender,emergency_family.dependents.*.age'],
+            'emergency_family.dependents.*' => ['array:name,gender,age,relation,status'],
+            'emergency_family.dependents.*.name' => ['nullable', 'string', 'max:120', $personName, 'required_with:emergency_family.dependents.*.gender,emergency_family.dependents.*.age,emergency_family.dependents.*.relation,emergency_family.dependents.*.status'],
+            'emergency_family.dependents.*.relation' => ['nullable', 'string', $in('relations')],
+            'emergency_family.dependents.*.status' => ['nullable', 'string', $in('dependent_statuses')],
             'emergency_family.dependents.*.gender' => ['nullable', $in('genders')],
             'emergency_family.dependents.*.age' => ['nullable', 'integer', 'between:0,120'],
             'employment_details' => ['nullable', 'array:notice_period_days'],
@@ -344,8 +354,36 @@ class EmployeeController extends Controller
         $rules['assets_access.assigned_assets.*.items.*'] = [Rule::excludeIf(! $assetsEnabled), 'array:name'];
         $rules['assets_access.assigned_assets.*.items.*.name'] = [Rule::excludeIf(! $assetsEnabled), 'required', 'string', 'max:120'];
 
+        [$extraRules, $extraMessages, $extraAttributes] = EmployeeExtraFields::validation($saved, $notSelf, $mobile);
+        $rules += $extraRules;
+        foreach (EmployeeExtraFields::keysByColumn() as $column => $keys) {
+            $rules[$column] = array_map(
+                fn (mixed $rule): mixed => is_string($rule) && str_starts_with($rule, 'array')
+                    ? 'array:'.implode(',', array_filter([str_contains($rule, ':') ? Str::after($rule, ':') : '', ...$keys]))
+                    : $rule,
+                $rules[$column],
+            );
+        }
+        foreach (collect(EmployeeExtraFields::repeaters())->flatten(1) as $repeater) {
+            $flag = $repeater['column'].'.'.$repeater['flag'];
+            $path = $repeater['column'].'.'.$repeater['list'];
+            $excluded = Rule::excludeIf(! $request->boolean($flag));
+            $rules[$flag] = ['sometimes', 'boolean'];
+            $rules[$path] = [$excluded, 'required', 'array', 'min:1', 'max:'.$repeater['max']];
+            $rules[$path.'.*'] = [$excluded, 'array:'.implode(',', array_column($repeater['fields'], 'key'))];
+            foreach ($repeater['fields'] as $field) {
+                $rules[$path.'.*.'.$field['key']] = [
+                    $excluded,
+                    ($field['required'] ?? false) ? 'required' : 'nullable',
+                    ...(isset($field['options']) ? [Rule::in(array_map('strval', array_keys($field['options'])))] : ($field['rules'] ?? ['string', 'max:'.($field['max'] ?? 160)])),
+                ];
+                $extraAttributes[$path.'.*.'.$field['key']] = strtolower($field['label']);
+            }
+        }
+
         foreach (['current_address', 'permanent_address', 'company_accommodation_address'] as $address) {
             $rules["{$address}.line1"] = ['nullable', 'string', 'max:255'];
+            $rules["{$address}.line2"] = ['nullable', 'string', 'max:255'];
             $rules["{$address}.city"] = ['nullable', 'string', 'max:120'];
             $rules["{$address}.pin"] = ['nullable', 'string', 'regex:/^[1-9][0-9]{5}$/'];
         }
@@ -392,6 +430,10 @@ class EmployeeController extends Controller
             '*.pin.regex' => 'PIN code must be 6 digits and cannot start with 0.',
             'exit_separation.resignation_date.after_or_equal' => 'The resignation date cannot be before the joining date.',
             'exit_separation.last_working_date.after_or_equal' => 'The last working date cannot be before the resignation or joining date.',
+            'identity_documents.passport_expiry.after' => 'The passport expiry date must be after the date of birth.',
+            'identity_documents.passport_expiry.before_or_equal' => 'The passport expiry date looks too far in the future. Passports are valid for at most 10 years.',
+            'emergency_family.spouse_name.regex' => 'The spouse name can only contain letters, spaces, dots, hyphens and apostrophes.',
+            ...$extraMessages,
         ], [
             'phone' => 'mobile',
             'work_email' => 'work email',
@@ -420,6 +462,11 @@ class EmployeeController extends Controller
             'education_skills.experience_years' => 'experience',
             'premises' => 'assigned premises',
             'user_status' => 'status',
+            'identity_documents.passport_expiry' => 'passport expiry date',
+            'emergency_family.spouse_name' => 'spouse name',
+            'emergency_family.dependents.*.relation' => 'dependent relationship',
+            'emergency_family.dependents.*.status' => 'dependent status',
+            ...$extraAttributes,
         ]);
     }
 
@@ -457,12 +504,19 @@ class EmployeeController extends Controller
 
             return preg_replace('/^(?:91(?=\d{10}$)|0(?=\d{10}$))/', '', preg_replace('/\D/', '', $value));
         };
-        foreach (['phone', 'emergency_family.mobile', 'emergency_family.secondary_mobile'] as $path) {
+        foreach (EmployeeExtraFields::fields() as $field) {
+            if (($field['upper'] ?? false) && is_string(data_get($input, $field['path']))) {
+                data_set($input, $field['path'], strtoupper(trim(data_get($input, $field['path']))));
+            }
+        }
+        $mobilePaths = array_column(array_filter(EmployeeExtraFields::fields(), fn (array $field): bool => $field['type'] === 'mobile'), 'path');
+        foreach (['phone', 'emergency_family.mobile', 'emergency_family.secondary_mobile', ...$mobilePaths] as $path) {
             if (data_get($input, $path) !== null) {
                 data_set($input, $path, $normaliseMobile(data_get($input, $path)));
             }
         }
-        foreach (['emergency_family.contacts', 'education_skills.education_records', 'education_skills.certification_records', 'benefits_allowances.insurance_policies', 'assets_access.assigned_assets'] as $path) {
+        $repeaterPaths = collect(EmployeeExtraFields::repeaters())->flatten(1)->map(fn (array $repeater): string => $repeater['column'].'.'.$repeater['list'])->all();
+        foreach (['emergency_family.contacts', 'education_skills.education_records', 'education_skills.certification_records', 'benefits_allowances.insurance_policies', 'assets_access.assigned_assets', ...$repeaterPaths] as $path) {
             $rows = data_get($input, $path);
             if (! is_array($rows)) {
                 continue;
@@ -501,6 +555,7 @@ class EmployeeController extends Controller
             ['education_skills', 'has_certifications', 'certification_records', ['certifications']],
             ['benefits_allowances', 'has_policies', 'insurance_policies', ['insurance_policy']],
             ['assets_access', 'assets_assigned', 'assigned_assets', ['laptop', 'mobile', 'sim', 'uniform', 'toolkit', 'access_card']],
+            ...collect(EmployeeExtraFields::repeaters())->flatten(1)->map(fn (array $repeater): array => [$repeater['column'], $repeater['flag'], $repeater['list'], []])->all(),
         ] as [$section, $flag, $list, $legacyKeys]) {
             if (! array_key_exists($flag, $validated[$section] ?? [])) {
                 continue;
@@ -566,7 +621,7 @@ class EmployeeController extends Controller
             'benefits_allowances' => $validated['benefits_allowances'] ?? [],
             'education_skills' => $validated['education_skills'] ?? [],
             'safety' => $validated['safety'] ?? [],
-            'performance_career' => $validated['performance_career'] ?? [],
+            'performance_career' => ($validated['performance_career'] ?? []) + Arr::only($profile?->performance_career ?? [], ['probation_review']),
             'assets_access' => $validated['assets_access'] ?? [],
             'engagement_wellbeing' => $validated['engagement_wellbeing'] ?? [],
             'exit_separation' => $this->exitSeparation($validated),

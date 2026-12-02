@@ -6,6 +6,8 @@ use App\Models\Attendance;
 use App\Models\AttendanceReview;
 use App\Models\Premises;
 use App\Models\User;
+use App\Notifications\GeneralNotification;
+use App\Support\Notifier;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -58,6 +60,14 @@ class AdminAttendanceController extends Controller
             AttendanceReview::create(['attendance_id' => $attendance->id, 'reviewer_id' => $request->user()->id, 'decision' => $data['decision'], 'remark' => $data['remark']]);
             $attendance->update(['status' => $data['decision']]);
         });
+
+        Notifier::user($attendance->user, new GeneralNotification(
+            'Attendance '.$data['decision'],
+            $attendance->attendance_date->format('d M Y').' · '.$data['remark'],
+            'attendance',
+            ['attendance_id' => $attendance->id],
+            $data['decision'] === 'approved' ? 'map-pin-check' : 'map-pin-x',
+        ));
 
         return back()->with('success', 'Attendance review saved.');
     }

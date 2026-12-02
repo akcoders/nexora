@@ -3,11 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/i18n/t.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/launchers.dart';
 import '../../core/widgets/ui.dart';
 import 'complaint_visit_list.dart';
 import 'complaint_visit_report_screen.dart';
@@ -159,23 +159,16 @@ class _ComplaintVisitScreenState extends State<ComplaintVisitScreen> {
     if (saved == true) await load();
   }
 
-  Future<void> call(String? phone) async {
-    if (phone == null || phone.trim().isEmpty) return;
-    await launchUrl(Uri(scheme: 'tel', path: phone.replaceAll(' ', '')));
-  }
+  Future<void> call(String? phone) => dialPhone(context, phone);
 
-  Future<void> directions() async {
-    final address = [complaint['site_location'], complaint['address']]
+  Future<void> directions() => openMapLocation(
+    context,
+    latitude: complaint['latitude'],
+    longitude: complaint['longitude'],
+    address: [complaint['site_location'], complaint['address']]
         .where((value) => value != null && value.toString().trim().isNotEmpty)
-        .join(', ');
-    if (address.isEmpty) return;
-    await launchUrl(
-      Uri.parse(
-        'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(address)}',
-      ),
-      mode: LaunchMode.externalApplication,
-    );
-  }
+        .join(', '),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -762,9 +755,9 @@ class _ReportSummary extends StatelessWidget {
                       ),
                       onPressed: file['url'] == null
                           ? null
-                          : () => launchUrl(
+                          : () => openExternal(
+                              context,
                               Uri.parse(file['url'].toString()),
-                              mode: LaunchMode.externalApplication,
                             ),
                     ),
                 ],

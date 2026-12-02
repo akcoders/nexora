@@ -4,10 +4,10 @@ import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/launchers.dart';
 import '../../core/widgets/ui.dart';
 import 'customer_approval_screen.dart';
 import 'estimate_screen.dart';
@@ -320,6 +320,8 @@ class _ServiceJobDetailScreenState extends State<ServiceJobDetailScreen> {
 
   Future<void> markArrived() async {
     Map<String, dynamic> data = {'arrival_method': 'manual'};
+    // Busy while the GPS fix is taken so the button cannot be tapped twice.
+    setState(() => submitting = true);
     try {
       if (await Geolocator.isLocationServiceEnabled()) {
         var permission = await Geolocator.checkPermission();
@@ -328,16 +330,26 @@ class _ServiceJobDetailScreenState extends State<ServiceJobDetailScreen> {
         }
         if (permission == LocationPermission.always ||
             permission == LocationPermission.whileInUse) {
-          final position = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.high,
-            ),
-          );
-          data = {
-            'arrival_method': 'auto',
-            'latitude': position.latitude,
-            'longitude': position.longitude,
-          };
+          // Indoors a GPS fix can take minutes; fall back to the last known
+          // position, then to manual arrival, instead of spinning forever.
+          Position? position;
+          try {
+            position = await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.high,
+                timeLimit: Duration(seconds: 15),
+              ),
+            );
+          } catch (_) {
+            position = await Geolocator.getLastKnownPosition();
+          }
+          if (position != null) {
+            data = {
+              'arrival_method': 'auto',
+              'latitude': position.latitude,
+              'longitude': position.longitude,
+            };
+          }
         }
       }
     } catch (_) {
@@ -372,22 +384,15 @@ class _ServiceJobDetailScreenState extends State<ServiceJobDetailScreen> {
     }
   }
 
-  Future<void> callCustomer() async {
-    final phone = job?['customer_phone']?.toString();
-    if (phone != null) await launchUrl(Uri(scheme: 'tel', path: phone));
-  }
+  Future<void> callCustomer() =>
+      dialPhone(context, job?['customer_phone']?.toString());
 
-  Future<void> openDirections() async {
-    final latitude = job?['latitude'];
-    final longitude = job?['longitude'];
-    final query = latitude != null && longitude != null
-        ? '$latitude,$longitude'
-        : Uri.encodeComponent(job?['service_address']?.toString() ?? '');
-    await launchUrl(
-      Uri.parse('https://www.google.com/maps/search/?api=1&query=$query'),
-      mode: LaunchMode.externalApplication,
-    );
-  }
+  Future<void> openDirections() => openMapLocation(
+    context,
+    latitude: job?['latitude'],
+    longitude: job?['longitude'],
+    address: job?['service_address']?.toString(),
+  );
 
   @override
   @override
@@ -615,9 +620,9 @@ class _ServiceJobDetailScreenState extends State<ServiceJobDetailScreen> {
                     if (job?['feedback_url'] != null) ...[
                       const SizedBox(height: 12),
                       OutlinedButton.icon(
-                        onPressed: () => launchUrl(
+                        onPressed: () => openExternal(
+                          context,
                           Uri.parse(job!['feedback_url'].toString()),
-                          mode: LaunchMode.externalApplication,
                         ),
                         icon: const Icon(LucideIcons.star, size: 17),
                         label: const T('Open customer feedback link'),

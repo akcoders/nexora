@@ -4,7 +4,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/i18n/t.dart';
+import '../../core/access/app_access.dart';
 import '../../core/network/api_client.dart';
+import '../../core/network/paging.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ui.dart';
 import '../auth/auth_controller.dart';
@@ -75,38 +77,57 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    final results = await Future.wait([
-      fetch(() => api.get('attendance/today')),
-      fetch(
-        () => api.get(
+    // Only the sections this role can open are requested, so a limited role
+    // never sees "forbidden" errors on the dashboard.
+    final access = context.read<AuthController>().access;
+    final requests = <String, Future<dynamic> Function()>{
+      'attendance': () => api.get('attendance/today'),
+      if (access.workflow)
+        'workflow': () => fetchAllPages(
+          api,
           'tasks',
-          queryParameters: {'scope': 'open', 'type': 'workflow'},
+          query: {'scope': 'open', 'type': 'workflow'},
         ),
-      ),
-      fetch(() => api.get('service-jobs', queryParameters: {'scope': 'today'})),
-      fetch(() => api.get('service-jobs')),
-      fetch(
-        () => api.get('complaint-visits', queryParameters: {'scope': 'open'}),
-      ),
+      if (access.serviceJobs) 'jobs': () => fetchAllPages(api, 'service-jobs'),
+      if (access.complaints)
+        'visits': () =>
+            api.get('complaint-visits', queryParameters: {'scope': 'open'}),
+    };
+    final keys = requests.keys.toList();
+    final values = await Future.wait([
+      for (final key in keys) fetch(requests[key]!),
     ]);
     if (!mounted) return;
+    final results = Map<String, dynamic>.fromIterables(keys, values);
+    final now = DateTime.now();
     setState(() {
-      if (results[0] != null) today = results[0]!.data['attendance'];
-      if (results[1] != null) {
-        workflow = List<dynamic>.from(results[1]!.data['data'] ?? []);
+      if (results['attendance'] != null) {
+        today = results['attendance'].data['attendance'];
       }
-      if (results[2] != null) {
-        todayJobs = List<dynamic>.from(results[2]!.data['data'] ?? []);
+      workflow = access.workflow
+          ? List<dynamic>.from(results['workflow'] ?? workflow)
+          : [];
+      if (!access.serviceJobs) {
+        todayJobs = [];
+        openJobs = [];
+      } else if (results['jobs'] != null) {
+        final jobs = List<dynamic>.from(results['jobs']);
+        openJobs = jobs
+            .where((job) => !closedJobStatuses.contains(job['status']))
+            .toList();
+        todayJobs = jobs.where((job) {
+          final date = DateTime.tryParse(
+            job['scheduled_at']?.toString() ?? '',
+          )?.toLocal();
+          return date != null && DateUtils.isSameDay(date, now);
+        }).toList();
       }
-      if (results[3] != null) {
-        openJobs = List<dynamic>.from(
-          results[3]!.data['data'] ?? [],
-        ).where((job) => !closedJobStatuses.contains(job['status'])).toList();
+      if (!access.complaints) {
+        visits = [];
+      } else if (results['visits'] != null) {
+        visits = List<dynamic>.from(results['visits'].data['data'] ?? []);
       }
-      if (results[4] != null) {
-        visits = List<dynamic>.from(results[4]!.data['data'] ?? []);
-      }
-      failed = failures == results.length;
+      failed = failures == keys.length;
       loading = false;
     });
   }
@@ -127,7 +148,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthController>().user ?? const {};
-    final name = user['name']?.toString() ?? 'Technician';
+    final access = AppAccess.of(user);
+    final name = user['name']?.toString() ?? 'Employee';
     final hour = DateTime.now().hour;
     final greeting = hour < 12
         ? 'Good morning'
@@ -175,47 +197,58 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
             const SizedBox(height: 16),
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 2.25,
-              children: [
-                KpiTile(
-                  label: "Today's jobs",
-                  value: '${todayJobs.length}',
-                  icon: LucideIcons.wrench,
-                  onTap: () =>
-                      widget.onNavigate(AppPage.work, tab: WorkTab.jobs),
-                ),
-                KpiTile(
-                  label: 'Complaint visits',
-                  value: '${visits.length}',
-                  icon: LucideIcons.clipboardList,
-                  tone: Tone.purple,
-                  onTap: () =>
-                      widget.onNavigate(AppPage.work, tab: WorkTab.complaints),
-                ),
-                KpiTile(
-                  label: 'Pending workflow',
-                  value: '${workflow.length}',
-                  icon: LucideIcons.gitBranch,
-                  tone: Tone.warning,
-                  onTap: () =>
-                      widget.onNavigate(AppPage.work, tab: WorkTab.workflow),
-                ),
-                KpiTile(
-                  label: 'Overdue workflow',
-                  value: '$overdueCount',
-                  icon: LucideIcons.alarmClock,
-                  tone: overdueCount > 0 ? Tone.danger : Tone.success,
-                  onTap: () =>
-                      widget.onNavigate(AppPage.work, tab: WorkTab.workflow),
-                ),
-              ],
-            ),
+            if (access.anyWork)
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 2.25,
+                children: [
+                  if (access.serviceJobs)
+                    KpiTile(
+                      label: "Today's jobs",
+                      value: '${todayJobs.length}',
+                      icon: LucideIcons.wrench,
+                      onTap: () =>
+                          widget.onNavigate(AppPage.work, tab: WorkTab.jobs),
+                    ),
+                  if (access.complaints)
+                    KpiTile(
+                      label: 'Complaint visits',
+                      value: '${visits.length}',
+                      icon: LucideIcons.clipboardList,
+                      tone: Tone.purple,
+                      onTap: () => widget.onNavigate(
+                        AppPage.work,
+                        tab: WorkTab.complaints,
+                      ),
+                    ),
+                  if (access.workflow) ...[
+                    KpiTile(
+                      label: 'Pending workflow',
+                      value: '${workflow.length}',
+                      icon: LucideIcons.gitBranch,
+                      tone: Tone.warning,
+                      onTap: () => widget.onNavigate(
+                        AppPage.work,
+                        tab: WorkTab.workflow,
+                      ),
+                    ),
+                    KpiTile(
+                      label: 'Overdue workflow',
+                      value: '$overdueCount',
+                      icon: LucideIcons.alarmClock,
+                      tone: overdueCount > 0 ? Tone.danger : Tone.success,
+                      onTap: () => widget.onNavigate(
+                        AppPage.work,
+                        tab: WorkTab.workflow,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             const SectionLabel('Quick actions'),
             Row(
               children: [
@@ -225,149 +258,182 @@ class _HomeScreenState extends State<HomeScreen> {
                   tone: Tone.success,
                   onTap: () => widget.onNavigate(AppPage.attendance),
                 ),
-                _QuickAction(
-                  icon: LucideIcons.calendarPlus,
-                  label: 'Apply leave',
-                  tone: Tone.primary,
-                  onTap: () => widget.onOpenHr(HrTab.leave),
-                ),
-                _QuickAction(
-                  icon: LucideIcons.receiptIndianRupee,
-                  label: 'Expense',
-                  tone: Tone.orange,
-                  onTap: () => widget.onOpenHr(HrTab.vouchers),
-                ),
-                _QuickAction(
-                  icon: LucideIcons.walletCards,
-                  label: 'Payslips',
-                  tone: Tone.info,
-                  onTap: () => widget.onOpenHr(HrTab.payslips),
-                ),
+                if (access.hr) ...[
+                  _QuickAction(
+                    icon: LucideIcons.calendarPlus,
+                    label: 'Apply leave',
+                    tone: Tone.primary,
+                    onTap: () => widget.onOpenHr(HrTab.leave),
+                  ),
+                  _QuickAction(
+                    icon: LucideIcons.receiptIndianRupee,
+                    label: 'Expense',
+                    tone: Tone.orange,
+                    onTap: () => widget.onOpenHr(HrTab.vouchers),
+                  ),
+                  _QuickAction(
+                    icon: LucideIcons.walletCards,
+                    label: 'Payslips',
+                    tone: Tone.info,
+                    onTap: () => widget.onOpenHr(HrTab.payslips),
+                  ),
+                ] else ...[
+                  if (access.workflow)
+                    _QuickAction(
+                      icon: LucideIcons.gitBranch,
+                      label: 'Workflow',
+                      tone: Tone.warning,
+                      onTap: () => widget.onNavigate(
+                        AppPage.work,
+                        tab: WorkTab.workflow,
+                      ),
+                    ),
+                  _QuickAction(
+                    icon: LucideIcons.bell,
+                    label: 'Alerts',
+                    tone: Tone.info,
+                    onTap: () => widget.onNavigate(AppPage.alerts),
+                  ),
+                  _QuickAction(
+                    icon: LucideIcons.userRound,
+                    label: 'Profile',
+                    tone: Tone.primary,
+                    onTap: () => widget.onNavigate(AppPage.profile),
+                  ),
+                ],
               ],
             ),
-            const SizedBox(height: 10),
-            _LibraryEntry(onTap: widget.onOpenLibrary),
-            SectionLabel(
-              "Today's service visits",
-              action: 'All jobs',
-              onAction: () =>
-                  widget.onNavigate(AppPage.work, tab: WorkTab.jobs),
-            ),
-            if (todayJobs.isEmpty)
-              _EmptyCard(
-                icon: LucideIcons.calendarCheck2,
-                message: openJobs.isEmpty
-                    ? 'No service visit scheduled today.'
-                    : 'No visit today · ${openJobs.length} open job${openJobs.length == 1 ? '' : 's'} assigned',
-              )
-            else
-              ...todayJobs.take(3).map((raw) {
-                final job = Map<String, dynamic>.from(raw);
-                final scheduled = DateTime.tryParse(
-                  job['scheduled_at']?.toString() ?? '',
-                )?.toLocal();
-                return _WorkRow(
-                  icon: LucideIcons.airVent,
-                  tone: Tone.primary,
-                  title: job['customer']?['name']?.toString() ?? 'Customer',
-                  subtitle:
-                      job['complaint']?.toString() ??
-                      job['service_type']?['name']?.toString() ??
-                      'Service visit',
-                  meta: [
-                    job['job_no']?.toString(),
-                    if (scheduled != null)
-                      DateFormat('hh:mm a').format(scheduled),
-                  ].whereType<String>().join(' · '),
-                  pill: job['status_label']?.toString(),
-                  onTap: () => openPage(
-                    ServiceJobDetailScreen(serviceJobId: job['id'] as int),
-                  ),
-                );
-              }),
-            SectionLabel(
-              'Complaint visits',
-              action: 'View all',
-              onAction: () =>
-                  widget.onNavigate(AppPage.work, tab: WorkTab.complaints),
-            ),
-            if (visits.isEmpty)
-              const _EmptyCard(
-                icon: LucideIcons.clipboardCheck,
-                message: 'No open complaint visit assigned to you.',
-              )
-            else
-              ...visits.take(3).map((raw) {
-                final visit = Map<String, dynamic>.from(raw);
-                final complaint = Map<String, dynamic>.from(
-                  visit['complaint'] ?? {},
-                );
-                final appointment = DateTime.tryParse(
-                  visit['appointment_at']?.toString() ?? '',
-                )?.toLocal();
-                return _WorkRow(
-                  icon: LucideIcons.clipboardList,
-                  tone: Tone.purple,
-                  title: complaint['customer_name']?.toString() ?? 'Customer',
-                  subtitle:
-                      complaint['nature_of_complaint']?.toString() ??
-                      'Complaint visit',
-                  meta: [
-                    '${complaint['complaint_no'] ?? ''} ${visit['label'] ?? ''}'
-                        .trim(),
-                    if (appointment != null)
-                      DateFormat('d MMM, hh:mm a').format(appointment),
-                  ].where((value) => value.isNotEmpty).join(' · '),
-                  pill: visit['status_label']?.toString(),
-                  onTap: () => openPage(
-                    ComplaintVisitScreen(visitId: visit['id'] as int),
-                  ),
-                );
-              }),
-            SectionLabel(
-              'Priority workflow',
-              action: 'View all',
-              onAction: () =>
-                  widget.onNavigate(AppPage.work, tab: WorkTab.workflow),
-            ),
-            if (workflow.isEmpty)
-              const _EmptyCard(
-                icon: LucideIcons.partyPopper,
-                message: 'No pending workflow. You are all caught up.',
-              )
-            else
-              ...workflow.take(2).map((raw) {
-                final task = Map<String, dynamic>.from(raw);
-                final due = DateTime.tryParse(
-                  task['due_at']?.toString() ?? '',
-                )?.toLocal();
-                final overdue = due != null && due.isBefore(DateTime.now());
-                return _WorkRow(
-                  icon: LucideIcons.gitBranch,
-                  tone: overdue ? Tone.danger : Tone.warning,
-                  title: task['title']?.toString() ?? 'Untitled task',
-                  subtitle:
-                      task['customer']?['name']?.toString() ??
-                      'Internal workflow',
-                  meta: [
-                    task['task_no']?.toString(),
-                    if (due != null)
-                      'Due ${DateFormat('d MMM, hh:mm a').format(due)}',
-                  ].whereType<String>().join(' · '),
-                  pill: overdue
-                      ? 'Overdue'
-                      : (task['priority']?.toString() ?? 'normal').replaceAll(
-                          '_',
-                          ' ',
-                        ),
-                  pillTone: overdue ? Tone.danger : Tone.warning,
-                  onTap: () => showTaskDetails(
-                    context,
-                    task['id'] as int,
-                    onUpdated: load,
-                  ),
-                );
-              }),
+            if (access.library) ...[
+              const SizedBox(height: 10),
+              _LibraryEntry(onTap: widget.onOpenLibrary),
+            ],
+            if (access.serviceJobs) ...[
+              SectionLabel(
+                "Today's service visits",
+                action: 'All jobs',
+                onAction: () =>
+                    widget.onNavigate(AppPage.work, tab: WorkTab.jobs),
+              ),
+              if (todayJobs.isEmpty)
+                _EmptyCard(
+                  icon: LucideIcons.calendarCheck2,
+                  message: openJobs.isEmpty
+                      ? 'No service visit scheduled today.'
+                      : 'No visit today · ${openJobs.length} open job${openJobs.length == 1 ? '' : 's'} assigned',
+                )
+              else
+                ...todayJobs.take(3).map((raw) {
+                  final job = Map<String, dynamic>.from(raw);
+                  final scheduled = DateTime.tryParse(
+                    job['scheduled_at']?.toString() ?? '',
+                  )?.toLocal();
+                  return _WorkRow(
+                    icon: LucideIcons.airVent,
+                    tone: Tone.primary,
+                    title: job['customer']?['name']?.toString() ?? 'Customer',
+                    subtitle:
+                        job['complaint']?.toString() ??
+                        job['service_type']?['name']?.toString() ??
+                        'Service visit',
+                    meta: [
+                      job['job_no']?.toString(),
+                      if (scheduled != null)
+                        DateFormat('hh:mm a').format(scheduled),
+                    ].whereType<String>().join(' · '),
+                    pill: job['status_label']?.toString(),
+                    onTap: () => openPage(
+                      ServiceJobDetailScreen(serviceJobId: job['id'] as int),
+                    ),
+                  );
+                }),
+            ],
+            if (access.complaints) ...[
+              SectionLabel(
+                'Complaint visits',
+                action: 'View all',
+                onAction: () =>
+                    widget.onNavigate(AppPage.work, tab: WorkTab.complaints),
+              ),
+              if (visits.isEmpty)
+                const _EmptyCard(
+                  icon: LucideIcons.clipboardCheck,
+                  message: 'No open complaint visit assigned to you.',
+                )
+              else
+                ...visits.take(3).map((raw) {
+                  final visit = Map<String, dynamic>.from(raw);
+                  final complaint = Map<String, dynamic>.from(
+                    visit['complaint'] ?? {},
+                  );
+                  final appointment = DateTime.tryParse(
+                    visit['appointment_at']?.toString() ?? '',
+                  )?.toLocal();
+                  return _WorkRow(
+                    icon: LucideIcons.clipboardList,
+                    tone: Tone.purple,
+                    title: complaint['customer_name']?.toString() ?? 'Customer',
+                    subtitle:
+                        complaint['nature_of_complaint']?.toString() ??
+                        'Complaint visit',
+                    meta: [
+                      '${complaint['complaint_no'] ?? ''} ${visit['label'] ?? ''}'
+                          .trim(),
+                      if (appointment != null)
+                        DateFormat('d MMM, hh:mm a').format(appointment),
+                    ].where((value) => value.isNotEmpty).join(' · '),
+                    pill: visit['status_label']?.toString(),
+                    onTap: () => openPage(
+                      ComplaintVisitScreen(visitId: visit['id'] as int),
+                    ),
+                  );
+                }),
+            ],
+            if (access.workflow) ...[
+              SectionLabel(
+                'Priority workflow',
+                action: 'View all',
+                onAction: () =>
+                    widget.onNavigate(AppPage.work, tab: WorkTab.workflow),
+              ),
+              if (workflow.isEmpty)
+                const _EmptyCard(
+                  icon: LucideIcons.partyPopper,
+                  message: 'No pending workflow. You are all caught up.',
+                )
+              else
+                ...workflow.take(2).map((raw) {
+                  final task = Map<String, dynamic>.from(raw);
+                  final due = DateTime.tryParse(
+                    task['due_at']?.toString() ?? '',
+                  )?.toLocal();
+                  final overdue = due != null && due.isBefore(DateTime.now());
+                  return _WorkRow(
+                    icon: LucideIcons.gitBranch,
+                    tone: overdue ? Tone.danger : Tone.warning,
+                    title: task['title']?.toString() ?? 'Untitled task',
+                    subtitle:
+                        task['customer']?['name']?.toString() ??
+                        'Internal workflow',
+                    meta: [
+                      task['task_no']?.toString(),
+                      if (due != null)
+                        'Due ${DateFormat('d MMM, hh:mm a').format(due)}',
+                    ].whereType<String>().join(' · '),
+                    pill: overdue
+                        ? 'Overdue'
+                        : (task['priority']?.toString() ?? 'normal').replaceAll(
+                            '_',
+                            ' ',
+                          ),
+                    pillTone: overdue ? Tone.danger : Tone.warning,
+                    onTap: () => showTaskDetails(
+                      context,
+                      task['id'] as int,
+                      onUpdated: load,
+                    ),
+                  );
+                }),
+            ],
           ],
         ),
       ),
@@ -407,7 +473,7 @@ class _WelcomePanel extends StatelessWidget {
         ? 'Shift completed'
         : 'You are on duty';
     final statusText = !checkedIn
-        ? 'Mark attendance before starting field work'
+        ? 'Mark attendance before starting work'
         : checkedOut
         ? '${_time(attendance?['checked_in_at'])} – ${_time(attendance?['checked_out_at'])}'
         : 'Checked in at ${_time(attendance?['checked_in_at'])}';

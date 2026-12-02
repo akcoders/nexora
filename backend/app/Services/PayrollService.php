@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
-use App\Models\EmployeeProfile;
 use App\Models\DemoDataRecord;
+use App\Models\EmployeeProfile;
 use App\Models\Holiday;
 use App\Models\PayrollRun;
 use App\Models\User;
@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\DB;
 
 class PayrollService
 {
+    public function __construct(private readonly PayrollStatutory $statutory) {}
+
     public function generate(string $month, User $generatedBy, ?string $notes = null): PayrollRun
     {
         $start = CarbonImmutable::createFromFormat('Y-m-d', $month.'-01')->startOfMonth();
@@ -43,8 +45,11 @@ class PayrollService
                     'user.attendances' => fn ($query) => $query->whereBetween('attendance_date', [$start, $end]),
                     'user.leaveRequests' => fn ($query) => $query->where('status', 'approved')->where('from_date', '<=', $end)->where('to_date', '>=', $start)->with('leaveType'),
                 ])
-                ->chunkById(100, function ($profiles) use ($run, $start, $end, $workingDates): void {
+                ->chunkById(100, function ($profiles) use ($run, $start, $end, $workingDates, $month): void {
                     foreach ($profiles as $profile) {
+                        if (data_get($profile->compensation, 'payroll_status') === 'stopped') {
+                            continue;
+                        }
                         $approvedAttendance = $profile->user->attendances->where('status', 'approved');
                         $fullDays = $approvedAttendance->where('day_status', 'full_day')->count();
                         $halfDays = $approvedAttendance->where('day_status', 'half_day')->count();
@@ -71,13 +76,13 @@ class PayrollService
                         ];
                         $gross = round(array_sum($earnings), 2);
                         $compensation = $profile->compensation ?? [];
-                        $deductions = [
-                            'pf' => round($earnings['basic'] * ((float) ($compensation['pf_percent'] ?? 0) / 100), 2),
-                            'esic' => round($gross * ((float) ($compensation['esic_percent'] ?? 0) / 100), 2),
-                            'professional_tax' => round((float) ($compensation['professional_tax'] ?? 0), 2),
+                        $statutory = $this->statutory->calculate($profile, $earnings, $month);
+                        $loanEmi = collect($compensation['loans'] ?? [])->sum(fn ($loan): float => is_array($loan) && (float) ($loan['balance'] ?? $loan['amount'] ?? 0) > 0 ? (float) ($loan['emi'] ?? 0) : 0.0);
+                        $deductions = $gross > 0 ? [
+                            ...$statutory['deductions'],
                             'tds' => round((float) ($compensation['tds_amount'] ?? 0), 2),
-                            'loan_emi' => round((float) ($compensation['loan_emi'] ?? 0), 2),
-                        ];
+                            'loan_emi' => round($loanEmi ?: (float) ($compensation['loan_emi'] ?? 0), 2),
+                        ] : ['pf' => 0.0, 'esic' => 0.0, 'professional_tax' => 0.0, 'tds' => 0.0, 'loan_emi' => 0.0];
                         $deductionAmount = round(array_sum($deductions), 2);
                         $run->entries()->create([
                             'user_id' => $profile->user_id,
@@ -89,6 +94,7 @@ class PayrollService
                             'payable_days' => $payableDays,
                             'earnings' => $earnings,
                             'deductions' => $deductions,
+                            'statutory' => $statutory['statutory'],
                             'gross_amount' => $gross,
                             'deduction_amount' => $deductionAmount,
                             'net_amount' => max(0, $gross - $deductionAmount),

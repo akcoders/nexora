@@ -24,11 +24,18 @@ class PayrollEntry extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function adjuster(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'adjusted_by');
+    }
+
     protected function casts(): array
     {
         return [
             'earnings' => 'array',
             'deductions' => 'array',
+            'statutory' => 'array',
+            'manually_adjusted' => 'boolean',
             'paid_at' => 'datetime',
             'working_days' => 'decimal:2',
             'present_days' => 'decimal:2',

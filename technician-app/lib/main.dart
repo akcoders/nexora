@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +9,7 @@ import 'core/network/api_client.dart';
 import 'core/notifications/push_notification_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/auth_controller.dart';
+import 'features/auth/change_password_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/home/app_shell.dart';
 import 'features/splash/splash_screen.dart';
@@ -17,7 +20,9 @@ Future<void> main() async {
   final api = ApiClient(storage);
   final push = PushNotificationService(api);
   final language = AppLanguageController(api, storage);
-  await Future.wait([push.initialize(), language.restore()]);
+  // Push setup needs the network, so it never delays the first frame.
+  unawaited(push.initialize());
+  await language.restore();
   runApp(NexoraApp(storage: storage, api: api, push: push, language: language));
 }
 
@@ -55,9 +60,25 @@ class NexoraApp extends StatelessWidget {
         home: const SplashScreen(),
         routes: {
           '/login': (_) => const LoginScreen(),
-          '/home': (_) => const AppShell(),
+          '/home': (_) => const HomeGate(),
         },
       ),
     );
+  }
+}
+
+/// Shows the app, or the password change step while the user still has the
+/// default password.
+class HomeGate extends StatelessWidget {
+  const HomeGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthController>();
+    // Signed out: the login screen is on its way; do not start the app shell.
+    if (!auth.authenticated) return const Scaffold(body: SizedBox.shrink());
+    return auth.mustChangePassword
+        ? const ChangePasswordScreen(forced: true)
+        : const AppShell();
   }
 }

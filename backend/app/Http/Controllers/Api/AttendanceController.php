@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use App\Models\Attendance;
 use App\Models\Premises;
+use App\Notifications\GeneralNotification;
 use App\Services\AttendancePolicy;
+use App\Support\Notifier;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -76,6 +78,9 @@ class AttendanceController extends Controller
         ActivityLog::create(['user_id' => $request->user()->id, 'event' => 'attendance.checked_in', 'subject_type' => Attendance::class, 'subject_id' => $attendance->id, 'properties' => ['inside' => $inside, 'distance' => round($distance)], 'ip_address' => $request->ip()]);
 
         $attendance->setAttribute('display_status', $policy->displayStatus($attendance));
+        if (! $inside) {
+            Notifier::holdersOf('attendance.approve', new GeneralNotification('Attendance to review', $request->user()->name.' checked in '.round($distance).' m outside '.$premises->name.'.', 'attendance_review', ['attendance_id' => $attendance->id], 'map-pin-x', route('attendance.index')), $request->user());
+        }
 
         return response()->json(['message' => 'Check-in recorded.', 'attendance' => $attendance->load('premises')], 201);
     }
@@ -118,10 +123,12 @@ class AttendanceController extends Controller
     /** @return array{0: Premises, 1: float} */
     private function nearestPremises(Request $request, float $latitude, float $longitude): array
     {
-        $nearest = $request->user()->premises()->where('active', true)->get()->map(function (Premises $premises) use ($latitude, $longitude): array {
+        // Staff without an assigned location (office staff, new joiners) are matched to the nearest active premises.
+        $assigned = $request->user()->premises()->where('active', true)->get();
+        $nearest = ($assigned->isNotEmpty() ? $assigned : Premises::query()->where('active', true)->get())->map(function (Premises $premises) use ($latitude, $longitude): array {
             return ['premises' => $premises, 'distance' => $this->distanceInMeters($latitude, $longitude, (float) $premises->latitude, (float) $premises->longitude)];
         })->sortBy('distance')->first();
-        abort_if($nearest === null, 422, 'No active premises is assigned to your account.');
+        abort_if($nearest === null, 422, 'No active premises is set up yet. Ask your administrator to add one.');
 
         return [$nearest['premises'], $nearest['distance']];
     }

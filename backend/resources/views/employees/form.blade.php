@@ -1,7 +1,9 @@
 <x-app-layout>
     <x-slot name="title">{{ $employee ? 'Edit Employee' : 'New Employee' }}</x-slot><x-slot name="pageTitle">{{ $employee ? 'Edit employee' : 'Add employee' }}</x-slot><x-slot name="breadcrumb">HR & people / Employees / {{ $employee ? 'Edit' : 'New' }}</x-slot>
     @php
-        $v = fn($key,$default='') => old($key, data_get($profile,$key,$default));
+        // Date casts come back as Carbon; a date input only accepts Y-m-d, so format them or the field shows blank.
+        $plain = fn($value) => $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : $value;
+        $v = fn($key,$default='') => $plain(old($key, data_get($profile,$key,$default)));
         $u = fn($key,$default='') => old($key, data_get($employee,$key,$default));
         $role = old('role', $employee?->getRoleNames()->first());
         $selectedPremises = old('premises', $employee?->premises?->pluck('id')->all() ?? []);
@@ -50,6 +52,8 @@
         $dependentsCount = $fam('dependents_count', count($dependents) ?: '');
         $workEmail = old('work_email', $employee && $employee->email !== $profile?->personal_email ? $employee->email : '');
         $probationEnd = \App\Models\EmployeeProfile::probationEndDate($v('date_of_joining') ?: null, (int) $v('probation_months') ?: null);
+        $dependentStatuses = $options('dependent_statuses');
+        $relations = $options('relations');
         $department = $u('department');
         $designationChoices = collect($departments[$department] ?? array_merge(...array_values($departments)))->unique()->mapWithKeys(fn ($x) => [$x => $x])->all();
     @endphp
@@ -59,6 +63,7 @@
         <section class="nx-card p-3 p-lg-4 mb-3">
             <div class="nx-stepper">@foreach($sections as $i=>[$label,$icon,$hint])<button class="nx-step {{ $i===0?'active':'' }}" type="button" data-step="{{ $i+1 }}" title="{{ $hint }}"><span class="nx-step-number"><i data-lucide="{{ $icon }}"></i><span>{{ $i+1 }}</span></span><span>{{ $label }}</span></button>@endforeach</div>
             <div class="nx-employee-progress" aria-hidden="true"><span id="employeeProgress" style="width:12.5%"></span></div>
+            <div class="d-flex align-items-center gap-2 small mt-3" id="completionMeter"><i data-lucide="list-checks" style="width:16px"></i><span class="text-secondary text-nowrap">Profile completeness</span><div class="progress flex-grow-1" style="height:6px" role="progressbar" aria-label="Profile completeness"><div class="progress-bar bg-success" id="completionBar" style="width:0%"></div></div><strong class="notranslate" id="completionText">0%</strong><span class="text-secondary d-none d-md-inline" id="completionDetail"></span></div>
         </section>
         <section class="nx-card p-3 p-lg-4">
             {{-- 1. Identity --}}
@@ -71,7 +76,7 @@
                     <div class="col-md-3"><label class="form-label">Last name</label><input class="form-control" name="last_name" value="{{ $v('last_name') }}" data-v="person_name" maxlength="120"></div>
                     <div class="col-md-2"><label class="form-label">Gender</label><select class="form-select" name="gender">{!! $opt($options('genders'), $v('gender')) !!}</select></div>
                     <div class="col-md-4"><label class="form-label">Name in local script</label><input class="form-control" name="local_script_name" value="{{ $v('local_script_name') }}" placeholder="e.g. नेहा पाटील" maxlength="255"></div>
-                    <div class="col-md-3"><label class="form-label">Date of birth</label><input type="date" class="form-control" name="date_of_birth" value="{{ $v('date_of_birth') }}" data-v="before:today|age_min:18|age_max:80" data-msg-age-min="Employees must be at least 18 years old. Check the date of birth."></div>
+                    <div class="col-md-3"><label class="form-label">Date of birth</label><input type="date" class="form-control" name="date_of_birth" value="{{ $v('date_of_birth') }}" data-v="before:today|age_min:18|age_max:80" data-msg-age-min="Employees must be at least 18 years old. Check the date of birth."><div class="form-text" id="ageReadout"></div></div>
                     <div class="col-md-3"><label class="form-label">Blood group</label><select class="form-select" name="blood_group">{!! $opt($options('blood_groups'), $v('blood_group'), '-') !!}</select></div>
                     <div class="col-md-2"><label class="form-label">Nationality</label><select class="form-select" name="nationality">{!! $opt($options('nationalities'), $v('nationality','Indian'), null) !!}</select></div>
                     <div class="col-md-4"><label class="form-label">Religion</label><select class="form-select" name="religion">{!! $opt($options('religions'), $v('religion')) !!}</select></div>
@@ -92,6 +97,7 @@
                         </div>
                         <div class="form-text">PNG, JPG or WebP up to 3 MB.</div>
                     </div>
+                    @include('employees.partials.extra-fields', ['step' => 1])
                 </div>
             </div>
 
@@ -106,13 +112,14 @@
                     <div class="col-12"><div class="nx-field-group {{ $tone }}">
                         <div class="nx-field-group-head"><span class="nx-field-group-icon"><i data-lucide="{{ $icon }}"></i></span><div><strong>{{ $label }}</strong><small>{{ $key==='company_accommodation_address' ? 'Only if the company provides accommodation.' : 'Street, state, district and PIN code.' }}</small></div>@if($key==='permanent_address')<button type="button" class="btn btn-sm btn-light border ms-auto" id="copyCurrentAddress"><i data-lucide="copy" style="width:14px"></i>Same as current</button>@endif</div>
                         <div class="row g-2">
-                            <div class="col-md-6"><input class="form-control" name="{{ $key }}[line1]" value="{{ old($key.'.line1',data_get($profile,$key.'.line1')) }}" placeholder="Address line" maxlength="255"></div>
+                            <div class="col-md-6"><input class="form-control" name="{{ $key }}[line1]" value="{{ old($key.'.line1',data_get($profile,$key.'.line1')) }}" placeholder="Address line 1" maxlength="255"></div>
+                            <div class="col-md-6"><input class="form-control" name="{{ $key }}[line2]" value="{{ old($key.'.line2',data_get($profile,$key.'.line2')) }}" placeholder="Address line 2 (area, landmark)" maxlength="255"></div>
                             @foreach(['state'=>'State','district'=>'District'] as $part=>$partLabel)@php $selected=old($key.'.'.$part,data_get($profile,$key.'.'.$part)); @endphp
                             <div class="col-md-3"><select class="form-select" name="{{ $key }}[{{ $part }}]" data-india-{{ $part }} data-label="{{ $label }} {{ strtolower($partLabel) }}"><option value="">Select {{ strtolower($partLabel) }}</option>@if(filled($selected))<option value="{{ $selected }}" selected>{{ $selected }}</option>@endif</select></div>
                             @endforeach
-                            <div class="col-md-4"><input class="form-control" name="{{ $key }}[city]" value="{{ old($key.'.city',data_get($profile,$key.'.city')) }}" placeholder="City / town" maxlength="120"></div>
-                            <div class="col-md-4"><input class="form-control" name="{{ $key }}[pin]" value="{{ old($key.'.pin',data_get($profile,$key.'.pin')) }}" placeholder="PIN code" data-v="pincode" inputmode="numeric"></div>
-                            <div class="col-md-4"><input class="form-control nx-country-fixed" name="{{ $key }}[country]" value="India" readonly aria-label="Country"></div>
+                            <div class="col-md-6"><input class="form-control" name="{{ $key }}[city]" value="{{ old($key.'.city',data_get($profile,$key.'.city')) }}" placeholder="City / town" maxlength="120"></div>
+                            <div class="col-md-3"><input class="form-control" name="{{ $key }}[pin]" value="{{ old($key.'.pin',data_get($profile,$key.'.pin')) }}" placeholder="PIN code" data-v="pincode" inputmode="numeric"></div>
+                            <div class="col-md-3"><input class="form-control nx-country-fixed" name="{{ $key }}[country]" value="India" readonly aria-label="Country"></div>
                         </div>
                     </div></div>
                     @endforeach
@@ -121,20 +128,24 @@
                         <x-employee-detail-list name="emergency_family[contacts]" :rows="$contactRows" :fields="[['key'=>'name','label'=>'Contact name','required'=>true,'max'=>120,'validation'=>'person_name','column'=>'col-md-4'],['key'=>'relation','label'=>'Relation','required'=>true,'options'=>$options('relations'),'column'=>'col-md-3'],['key'=>'mobile','label'=>'Mobile','type'=>'tel','required'=>true,'max'=>20,'validation'=>'mobile|different:phone','column'=>'col-md-3']]" title="People to contact" add-label="Add more contacts" :maximum="10" />
                     </div></div>
                     <div class="col-12"><div class="nx-field-group tone-amber">
-                        <div class="nx-field-group-head"><span class="nx-field-group-icon"><i data-lucide="users"></i></span><div><strong>Dependents</strong><small>Family members who depend on the employee, for insurance and benefits.</small></div></div>
+                        <div class="nx-field-group-head"><span class="nx-field-group-icon"><i data-lucide="users"></i></span><div><strong>Spouse & dependents</strong><small>Family members who depend on the employee, for insurance and benefits.</small></div></div>
                         <div class="row g-3">
                             <div class="col-md-3"><label class="form-label">No. of dependents <span class="text-danger">*</span></label><input type="number" class="form-control" name="emergency_family[dependents_count]" id="dependentsCount" value="{{ $dependentsCount }}" required min="0" max="20" data-v="integer|between:0,20" inputmode="numeric"><div class="form-text">Enter 0 if none. Details below are optional.</div></div>
-                            <div class="col-md-9"><div id="dependentRows" data-genders='@json($options('genders'))'>
+                            <div class="col-md-4"><label class="form-label">Spouse name</label><input class="form-control" name="emergency_family[spouse_name]" id="spouseName" value="{{ $fam('spouse_name') }}" data-v="person_name" maxlength="120"><div class="form-text" id="spouseHint">Available when marital status is Married (step 1).</div></div>
+                            <div class="col-12"><div id="dependentRows" data-genders='@json($options('genders'))' data-relations='@json(array_values($relations))' data-statuses='@json(array_values($dependentStatuses))'>
                                 @foreach($dependents as $i=>$dependent)
                                 <div class="row g-2 align-items-end mb-2" data-dependent-row>
-                                    <div class="col-md-5"><label class="form-label small mb-1">Name</label><input class="form-control" name="emergency_family[dependents][{{ $i }}][name]" value="{{ $dependent['name'] ?? '' }}" data-v="person_name|required_with:gender,age" maxlength="120"></div>
-                                    <div class="col-md-4"><label class="form-label small mb-1">Gender</label><select class="form-select" name="emergency_family[dependents][{{ $i }}][gender]">{!! $opt($options('genders'), $dependent['gender'] ?? '') !!}</select></div>
-                                    <div class="col-md-3"><label class="form-label small mb-1">Age</label><input type="number" class="form-control" name="emergency_family[dependents][{{ $i }}][age]" value="{{ $dependent['age'] ?? '' }}" min="0" max="120" data-v="integer|between:0,120" inputmode="numeric"></div>
+                                    <div class="col-md-3"><label class="form-label small mb-1">Name</label><input class="form-control" name="emergency_family[dependents][{{ $i }}][name]" value="{{ $dependent['name'] ?? '' }}" data-v="person_name|required_with:gender,age" maxlength="120"></div>
+                                    <div class="col-md-3"><label class="form-label small mb-1">Relationship</label><select class="form-select" name="emergency_family[dependents][{{ $i }}][relation]">{!! $opt($relations, $dependent['relation'] ?? '') !!}</select></div>
+                                    <div class="col-md-2"><label class="form-label small mb-1">Gender</label><select class="form-select" name="emergency_family[dependents][{{ $i }}][gender]">{!! $opt($options('genders'), $dependent['gender'] ?? '') !!}</select></div>
+                                    <div class="col-md-2"><label class="form-label small mb-1">Age</label><input type="number" class="form-control" name="emergency_family[dependents][{{ $i }}][age]" value="{{ $dependent['age'] ?? '' }}" min="0" max="120" data-v="integer|between:0,120" inputmode="numeric"></div>
+                                    <div class="col-md-2"><label class="form-label small mb-1">Current status</label><select class="form-select" name="emergency_family[dependents][{{ $i }}][status]">{!! $opt($dependentStatuses, $dependent['status'] ?? '') !!}</select></div>
                                 </div>
                                 @endforeach
-                            </div><div class="form-text" id="dependentsHint">Set the number of dependents to add their name, gender and age.</div></div>
+                            </div><div class="form-text" id="dependentsHint">Set the number of dependents to add their name, relationship, gender, age and current status.</div></div>
                         </div>
                     </div></div>
+                    @include('employees.partials.extra-fields', ['step' => 2])
                 </div>
             </div>
 
@@ -163,6 +174,7 @@
                             <div class="col-md-4"><label class="form-label">HR manager</label><select class="form-select" name="hr_manager_id" data-searchable data-placeholder="None">{!! $opt($managerChoices, $v('hr_manager_id'), 'None') !!}</select></div>
                         </div>
                     </div></div>
+                    @include('employees.partials.extra-fields', ['step' => 3])
                 </div>
             </div>
 
@@ -176,6 +188,7 @@
                             @foreach($identityDocs as $key=>[$label,$rule,$placeholder])
                             <div class="col-md-4"><label class="form-label">{{ $label }}</label><input class="form-control notranslate" name="identity_documents[{{ $key }}]" value="{{ old('identity_documents.'.$key,data_get($profile,'identity_documents.'.$key)) }}" data-v="{{ $rule }}" placeholder="{{ $placeholder }}" maxlength="40"></div>
                             @endforeach
+                            <div class="col-md-4"><label class="form-label">Passport expiry date</label><input type="date" class="form-control" name="identity_documents[passport_expiry]" id="passportExpiry" value="{{ old('identity_documents.passport_expiry',data_get($profile,'identity_documents.passport_expiry')) }}" data-v="after:date_of_birth"><div class="form-text" id="passportExpiryHint">Shown as expired on the profile once this date passes.</div></div>
                             <div class="col-md-4"><label class="form-label">UAN (PF)</label><input class="form-control notranslate" name="verification[uan]" value="{{ $ver('uan') }}" data-v="uan" placeholder="12 digits" maxlength="30"></div>
                             <div class="col-md-4"><label class="form-label">ESIC number</label><input class="form-control notranslate" name="verification[esic]" value="{{ $ver('esic') }}" data-v="esic" placeholder="10 or 17 digits" maxlength="30"></div>
                         </div>
@@ -205,6 +218,7 @@
                         <div class="small text-secondary mt-2" id="documentList"></div>
                         @if(count($existingDocs))<div class="d-flex flex-wrap gap-2 mt-2">@foreach($existingDocs as $doc)<a class="nx-doc-chip" target="_blank" rel="noopener" href="{{ asset('storage/'.($doc['path'] ?? '')) }}"><i data-lucide="file-text"></i><span>{{ $doc['name'] ?? 'Document' }}</span></a>@endforeach</div>@endif
                     </div>
+                    @include('employees.partials.extra-fields', ['step' => 4])
                 </div>
             </div>
 
@@ -218,7 +232,7 @@
                     <div class="col-md-3"><label class="form-label">Gross monthly</label><input type="number" step=".01" class="form-control" name="gross_monthly_salary" id="grossMonthly" value="{{ $v('gross_monthly_salary',0) }}" min="0" max="10000000" data-v="gte:basic_salary|decimals:2"><div class="form-text">Leave 0 to auto-total the components.</div></div>
                     <div class="col-12"><div class="nx-field-group tone-emerald">
                         <div class="nx-field-group-head"><span class="nx-field-group-icon"><i data-lucide="coins"></i></span><div><strong>Salary components</strong><small>Monthly amounts in {{ $v('salary_currency','INR') }}.</small></div><span class="ms-auto small fw-bold text-success" id="componentTotal"></span></div>
-                        <div class="row g-3">@foreach(['basic_salary'=>'Basic salary','hra'=>'HRA','transport_allowance'=>'Transport','fuel_allowance'=>'Fuel','other_allowance'=>'Other allowance'] as $key=>$label)
+                        <div class="row g-3">@foreach(['basic_salary'=>'Basic salary','hra'=>'HRA','transport_allowance'=>'Conveyance','fuel_allowance'=>'Fuel','other_allowance'=>'Other allowance'] as $key=>$label)
                             <div class="col-md-4 col-lg"><label class="form-label">{{ $label }}</label><input type="number" step=".01" min="0" max="10000000" class="form-control salary-component" name="{{ $key }}" value="{{ $v($key,0) }}" data-v="decimals:2"></div>@endforeach
                         </div>
                     </div></div>
@@ -230,6 +244,7 @@
                             <div class="col-md-4"><label class="form-label">IFSC</label><input class="form-control notranslate" name="bank_details[ifsc]" value="{{ old('bank_details.ifsc',data_get($profile,'bank_details.ifsc')) }}" data-v="ifsc|required_with:account_number,bank_name" data-upper></div>
                         </div>
                     </div></div>
+                    @include('employees.partials.extra-fields', ['step' => 5])
                 </div>
             </div>
 
@@ -261,6 +276,7 @@
                     </div></div>
                     <div class="col-md-6"><label class="form-label">Wellbeing notes</label><textarea class="form-control" name="engagement_wellbeing[notes]" rows="3" maxlength="2000">{{ old('engagement_wellbeing.notes',data_get($profile,'engagement_wellbeing.notes')) }}</textarea></div>
                     <div class="col-md-6"><label class="form-label">Employee remarks</label><textarea class="form-control" name="remarks" rows="3" maxlength="5000">{{ $v('remarks') }}</textarea></div>
+                    @include('employees.partials.extra-fields', ['step' => 6])
                 </div>
             </div>
 
@@ -276,13 +292,13 @@
                         <x-employee-detail-section flag="education_skills[has_certifications]" label="Any certifications?" :enabled="old('education_skills.has_certifications', $hasRows($certificationRows))">
                             <x-employee-detail-list name="education_skills[certification_records]" :rows="$certificationRows" :fields="[['key'=>'name','label'=>'Certification name','required'=>true,'max'=>120,'placeholder'=>'e.g. HVAC safety certification'],['key'=>'issuer','label'=>'Issued by (optional)']]" title="Certifications" add-label="Add more certifications" />
                         </x-employee-detail-section>
-                        <div class="small fw-semibold mt-4 mb-2">Skills & experience</div>
+                        <div class="small fw-semibold mt-4 mb-2">Skills & prior experience</div>
                         <div class="row g-3">
 
-                            @foreach(['specialization'=>'Specialization','technical_skills'=>'Technical skills','trade_licence'=>'Trade licence'] as $key=>$label)
+                            @foreach(['specialization'=>'Field of study / specialization','technical_skills'=>'Skills','trade_licence'=>'Trade licence'] as $key=>$label)
                             <div class="col-md-4"><label class="form-label">{{ $label }}</label><input class="form-control" name="education_skills[{{ $key }}]" value="{{ old('education_skills.'.$key,data_get($profile,'education_skills.'.$key)) }}" maxlength="255"></div>
                             @endforeach
-                            <div class="col-md-4"><label class="form-label">Experience (years)</label><input type="number" min="0" max="60" step=".5" class="form-control" name="education_skills[experience_years]" value="{{ old('education_skills.experience_years',data_get($profile,'education_skills.experience_years')) }}" data-v="step:0.5"></div>
+                            <div class="col-md-4"><label class="form-label">Total prior experience (years)</label><input type="number" min="0" max="60" step=".5" class="form-control" name="education_skills[experience_years]" value="{{ old('education_skills.experience_years',data_get($profile,'education_skills.experience_years')) }}" data-v="step:0.5"></div>
                         </div>
                     </div></div>
                     <div class="col-12"><div class="nx-field-group tone-rose">
@@ -303,6 +319,7 @@
                     </div></div>
                     <div class="col-md-6"><label class="form-label">Goals / KPI</label><textarea class="form-control" name="performance_career[kpi]" rows="3" maxlength="2000">{{ old('performance_career.kpi',data_get($profile,'performance_career.kpi')) }}</textarea></div>
                     <div class="col-md-6"><label class="form-label">Career plan</label><textarea class="form-control" name="performance_career[career_plan]" rows="3" maxlength="2000">{{ old('performance_career.career_plan',data_get($profile,'performance_career.career_plan')) }}</textarea></div>
+                    @include('employees.partials.extra-fields', ['step' => 7])
                 </div>
             </div>
 
@@ -329,6 +346,7 @@
                             <div class="col-md-6"><label class="form-label">Exit reason / clearance</label><textarea class="form-control" name="exit_separation[notes]" rows="2" maxlength="2000">{{ old('exit_separation.notes',data_get($profile,'exit_separation.notes')) }}</textarea></div>
                         </div>
                     </div></div>
+                    @include('employees.partials.extra-fields', ['step' => 8])
                 </div>
             </div>
 
@@ -348,7 +366,7 @@
         const form=document.getElementById('employeeWizard'),steps=[...document.querySelectorAll('.nx-step')],panes=[...document.querySelectorAll('.nx-step-pane')],back=document.getElementById('employeeBack'),next=document.getElementById('employeeNext'),submit=document.getElementById('employeeSubmit'),progress=document.getElementById('employeeProgress');
         let current=0;
         const errorNames=@json(array_keys($errors->toArray()));
-        const map={first_name:0,middle_name:0,last_name:0,local_script_name:0,languages:0,preferred_language:0,salutation:0,gender:0,date_of_birth:0,marital_status:0,anniversary_date:0,blood_group:0,nationality:0,religion:0,profile_picture:0,work_email:1,personal_email:1,phone:1,current_address:1,permanent_address:1,company_accommodation_address:1,emergency_family:1,employee_code:2,department:2,designation:2,role:2,premises:2,user_status:2,date_of_joining:2,employment_type:2,probation_months:2,employment_details:2,employee_category:2,job_grade:2,reporting_manager_id:2,functional_manager_id:2,hr_manager_id:2,identity_documents:3,verification:3,documents:3,salary_currency:4,pay_frequency:4,pay_group:4,basic_salary:4,hra:4,transport_allowance:4,fuel_allowance:4,other_allowance:4,gross_monthly_salary:4,bank_details:4,benefits_allowances:5,engagement_wellbeing:5,remarks:5,education_skills:6,safety:6,performance_career:6,assets_access:7,exit_separation:7};
+        const map={first_name:0,middle_name:0,last_name:0,local_script_name:0,languages:0,preferred_language:0,salutation:0,gender:0,date_of_birth:0,marital_status:0,anniversary_date:0,blood_group:0,nationality:0,religion:0,profile_picture:0,work_email:1,personal_email:1,phone:1,current_address:1,permanent_address:1,company_accommodation_address:1,emergency_family:1,employee_code:2,department:2,designation:2,role:2,premises:2,user_status:2,date_of_joining:2,employment_type:2,probation_months:2,employment_details:2,employee_category:2,job_grade:2,reporting_manager_id:2,functional_manager_id:2,hr_manager_id:2,identity_documents:3,verification:3,documents:3,salary_currency:4,pay_frequency:4,pay_group:4,basic_salary:4,hra:4,transport_allowance:4,fuel_allowance:4,other_allowance:4,gross_monthly_salary:4,bank_details:4,compensation:4,benefits_allowances:5,engagement_wellbeing:5,remarks:5,education_skills:6,safety:6,performance_career:6,assets_access:7,exit_separation:7};
         if(errorNames.length){current=Math.min(...errorNames.map(x=>map[x.split('.')[0]]??0));errorNames.forEach(name=>{const el=form.querySelector(`[name="${name}"]`)||form.querySelector(`[name^="${name.split('.')[0]}["]`);el?.classList.add('is-invalid')});errorNames.forEach(name=>steps[map[name.split('.')[0]]??0]?.classList.add('error'))}
         function show(i){current=Math.max(0,Math.min(i,panes.length-1));panes.forEach((p,x)=>p.classList.toggle('active',x===current));steps.forEach((s,x)=>{s.classList.toggle('active',x===current);if(x<current&&!s.classList.contains('error'))s.classList.add('done');if(x>=current)s.classList.remove('done')});back.disabled=current===0;next.classList.toggle('d-none',current===panes.length-1);submit.classList.toggle('d-none',current!==panes.length-1);if(progress)progress.style.width=((current+1)/panes.length*100)+'%';window.scrollTo({top:0,behavior:'smooth'})}
         steps.forEach((s,i)=>s.onclick=()=>show(i));
@@ -357,6 +375,23 @@
         form.addEventListener('nx:reveal',e=>{show(Number(e.detail.step)-1);e.preventDefault()});
         form.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName!=='TEXTAREA'&&current!==panes.length-1){e.preventDefault();next.click()}});
         show(current);
+
+        // Age from date of birth
+        const dob=form.querySelector('[name="date_of_birth"]'),ageReadout=document.getElementById('ageReadout');
+        function syncAge(){if(!dob.value){ageReadout.textContent='';return}const born=new Date(dob.value+'T00:00:00'),now=new Date();let age=now.getFullYear()-born.getFullYear();if(now<new Date(now.getFullYear(),born.getMonth(),born.getDate()))age--;ageReadout.textContent=age>=0&&age<130?`Age: ${age} years`:''}
+        dob.addEventListener('input',syncAge);syncAge();
+
+        // Passport expiry status
+        const passportExpiry=document.getElementById('passportExpiry'),passportHint=document.getElementById('passportExpiryHint');
+        function syncPassport(){if(!passportExpiry.value){passportHint.textContent='Shown as expired on the profile once this date passes.';passportHint.className='form-text';return}const days=Math.ceil((new Date(passportExpiry.value+'T00:00:00')-new Date(new Date().toDateString()))/86400000);passportHint.textContent=days<0?`Expired ${-days} day${-days===1?'':'s'} ago.`:(days<=180?`Expires in ${days} day${days===1?'':'s'} - renewal due soon.`:'Passport is valid.');passportHint.className='form-text '+(days<0?'text-danger':(days<=180?'text-warning':'text-success'))}
+        passportExpiry.addEventListener('input',syncPassport);syncPassport();
+
+        // Profile completeness: share of the visible fields that have a value, overall and per step
+        const completionBar=document.getElementById('completionBar'),completionText=document.getElementById('completionText'),completionDetail=document.getElementById('completionDetail');
+        function syncCompletion(){let filled=0,total=0;panes.forEach((pane,i)=>{const groups=new Set();let f=0,t=0;pane.querySelectorAll('input[name],select[name],textarea[name]').forEach(el=>{if(el.disabled||el.readOnly||el.type==='hidden'||el.type==='file'||el.hasAttribute('data-detail-toggle')||el.closest('[hidden]'))return;if(el.type==='checkbox'){if(groups.has(el.name))return;groups.add(el.name);t++;if(pane.querySelector(`input[name="${el.name}"]:checked`))f++;return}t++;const value=(el.value||'').trim();if(value!==''&&!(el.type==='number'&&parseFloat(value)===0))f++});filled+=f;total+=t;steps[i].title=`${steps[i].textContent.trim().replace(/^\d+/,'')} · ${t?Math.round(f/t*100):0}% filled`});const percent=total?Math.round(filled/total*100):0;completionBar.style.width=percent+'%';completionBar.className='progress-bar '+(percent>=80?'bg-success':(percent>=40?'bg-primary':'bg-warning'));completionText.textContent=percent+'%';completionDetail.textContent=`${filled} of ${total} fields filled`}
+        let completionTimer;const queueCompletion=()=>{clearTimeout(completionTimer);completionTimer=setTimeout(syncCompletion,150)};
+        form.addEventListener('input',queueCompletion);form.addEventListener('change',queueCompletion);form.addEventListener('click',e=>{if(e.target.closest('[data-detail-add],[data-detail-remove]'))queueCompletion()});
+        window.setTimeout(syncCompletion,300);
 
         // Languages known -> preferred app language
         const picker=document.getElementById('languagePicker'),preferred=document.getElementById('preferredLanguage');
@@ -367,7 +402,8 @@
 
         // Anniversary only applies to married employees
         const marital=document.getElementById('maritalStatus'),anniversary=document.getElementById('anniversaryDate');
-        function syncMarital(){const married=marital.value==='married';anniversary.disabled=!married;if(!married){anniversary.value='';anniversary.classList.remove('is-invalid')}}
+        const spouse=document.getElementById('spouseName'),spouseHint=document.getElementById('spouseHint');
+        function syncMarital(){const married=marital.value==='married';anniversary.disabled=!married;spouse.disabled=!married;spouseHint.classList.toggle('d-none',married);if(!married){anniversary.value='';anniversary.classList.remove('is-invalid');spouse.classList.remove('is-invalid')}}
         marital.addEventListener('change',syncMarital);syncMarital();
 
         // Department -> designation list
@@ -378,11 +414,11 @@
         document.querySelectorAll('.nx-status-select').forEach(select=>{const tones=JSON.parse(select.dataset.toneMap||'{}'),labels=JSON.parse(select.dataset.labelMap||'{}');const paint=()=>{const tone=tones[select.value]||'secondary';select.dataset.tone=tone;const badge=select.dataset.statusFor?document.querySelector(`[data-status-badge="${select.dataset.statusFor}"]`):null;if(badge){badge.className=`nx-verify-status tone-${tone} ms-auto`;badge.textContent=labels[select.value]||select.options[select.selectedIndex]?.text||''}};select.addEventListener('change',paint);paint()});
 
         // Copy current address into permanent address
-        document.getElementById('copyCurrentAddress')?.addEventListener('click',()=>{['line1','city','pin'].forEach(part=>{const from=form.querySelector(`[name="current_address[${part}]"]`),to=form.querySelector(`[name="permanent_address[${part}]"]`);if(from&&to)to.value=from.value});const state=form.querySelector('[name="current_address[state]"]'),district=form.querySelector('[name="current_address[district]"]'),toState=form.querySelector('[name="permanent_address[state]"]'),toDistrict=form.querySelector('[name="permanent_address[district]"]');if(state&&toState&&state.value){if(![...toState.options].some(o=>o.value===state.value))toState.add(new Option(state.value,state.value));toState.value=state.value;toState.dispatchEvent(new Event('change',{bubbles:true}));window.setTimeout(()=>{if(district?.value&&toDistrict){if(![...toDistrict.options].some(o=>o.value===district.value))toDistrict.add(new Option(district.value,district.value));toDistrict.value=district.value;toDistrict.dispatchEvent(new Event('change',{bubbles:true}))}},400)}});
+        document.getElementById('copyCurrentAddress')?.addEventListener('click',()=>{['line1','line2','city','pin'].forEach(part=>{const from=form.querySelector(`[name="current_address[${part}]"]`),to=form.querySelector(`[name="permanent_address[${part}]"]`);if(from&&to)to.value=from.value});const state=form.querySelector('[name="current_address[state]"]'),district=form.querySelector('[name="current_address[district]"]'),toState=form.querySelector('[name="permanent_address[state]"]'),toDistrict=form.querySelector('[name="permanent_address[district]"]');if(state&&toState&&state.value){if(![...toState.options].some(o=>o.value===state.value))toState.add(new Option(state.value,state.value));toState.value=state.value;toState.dispatchEvent(new Event('change',{bubbles:true}));window.setTimeout(()=>{if(district?.value&&toDistrict){if(![...toDistrict.options].some(o=>o.value===district.value))toDistrict.add(new Option(district.value,district.value));toDistrict.value=district.value;toDistrict.dispatchEvent(new Event('change',{bubbles:true}))}},400)}});
 
         // Dependents: one row per dependent
         const dependentsCount=document.getElementById('dependentsCount'),dependentRows=document.getElementById('dependentRows'),dependentsHint=document.getElementById('dependentsHint'),genders=JSON.parse(dependentRows.dataset.genders||'{}');
-        function dependentRow(i){const row=document.createElement('div');row.className='row g-2 align-items-end mb-2';row.dataset.dependentRow='';row.innerHTML=`<div class="col-md-5"><label class="form-label small mb-1">Name</label><input class="form-control" name="emergency_family[dependents][${i}][name]" data-v="person_name|required_with:gender,age" maxlength="120"></div><div class="col-md-4"><label class="form-label small mb-1">Gender</label><select class="form-select" name="emergency_family[dependents][${i}][gender]"><option value="">Select</option>${Object.entries(genders).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div><div class="col-md-3"><label class="form-label small mb-1">Age</label><input type="number" class="form-control" name="emergency_family[dependents][${i}][age]" min="0" max="120" data-v="integer|between:0,120" inputmode="numeric"></div>`;return row}
+        function dependentRow(i){const row=document.createElement('div');row.className='row g-2 align-items-end mb-2';row.dataset.dependentRow='';const pick=(list)=>list.map(x=>`<option value="${x}">${x}</option>`).join('');row.innerHTML=`<div class="col-md-3"><label class="form-label small mb-1">Name</label><input class="form-control" name="emergency_family[dependents][${i}][name]" data-v="person_name|required_with:gender,age" maxlength="120"></div><div class="col-md-3"><label class="form-label small mb-1">Relationship</label><select class="form-select" name="emergency_family[dependents][${i}][relation]"><option value="">Select</option>${pick(JSON.parse(dependentRows.dataset.relations||'[]'))}</select></div><div class="col-md-2"><label class="form-label small mb-1">Gender</label><select class="form-select" name="emergency_family[dependents][${i}][gender]"><option value="">Select</option>${Object.entries(genders).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div><div class="col-md-2"><label class="form-label small mb-1">Age</label><input type="number" class="form-control" name="emergency_family[dependents][${i}][age]" min="0" max="120" data-v="integer|between:0,120" inputmode="numeric"></div><div class="col-md-2"><label class="form-label small mb-1">Current status</label><select class="form-select" name="emergency_family[dependents][${i}][status]"><option value="">Select</option>${pick(JSON.parse(dependentRows.dataset.statuses||'[]'))}</select></div>`;return row}
         function syncDependents(){const wanted=Math.max(0,Math.min(20,parseInt(dependentsCount.value,10)||0));const rows=[...dependentRows.querySelectorAll('[data-dependent-row]')];rows.slice(wanted).forEach(r=>r.remove());for(let i=rows.length;i<wanted;i++)dependentRows.appendChild(dependentRow(i));dependentsHint.classList.toggle('d-none',wanted>0)}
         dependentsCount.addEventListener('input',syncDependents);syncDependents();
 

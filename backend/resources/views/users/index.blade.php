@@ -11,6 +11,7 @@
         </div>
     </div>
     @if($errors->any())<div class="alert alert-danger">{{ $errors->first() }}</div>@endif
+    @if($errors->resetPassword->any())<div class="alert alert-danger">{{ $errors->resetPassword->first() }}</div>@endif
 
     <div class="row g-3 mb-3">
         <div class="col-6 col-xl-3"><x-kpi label="Accounts" :value="$users->count()" icon="users-round" tone="primary" /></div>
@@ -34,7 +35,7 @@
                         <td><span class="nx-tag">{{ $user->getRoleNames()->first() ?? 'Unassigned' }}</span></td>
                         <td><x-pill :tone="$user->status === 'active' ? 'success' : 'secondary'" :label="ucfirst($user->status)" /></td>
                         <td data-order="{{ $user->created_at?->timestamp }}">{{ $user->created_at?->format('d M Y') }}</td>
-                        <td class="text-end">@can('users.update')<button class="btn btn-sm btn-light border btn-icon" data-bs-toggle="modal" data-bs-target="#manageUserModal" data-manage-url="{{ route('users.update', $user) }}" data-manage-name="{{ $user->name }}" data-manage-role="{{ $user->getRoleNames()->first() }}" data-manage-status="{{ $user->status }}" aria-label="Manage access for {{ $user->name }}" title="Manage access"><i data-lucide="user-cog"></i></button>@endcan</td>
+                        <td class="text-end">@can('users.update')<button class="btn btn-sm btn-light border btn-icon" data-bs-toggle="modal" data-bs-target="#manageUserModal" data-manage-url="{{ route('users.update', $user) }}" data-manage-name="{{ $user->name }}" data-manage-role="{{ $user->getRoleNames()->first() }}" data-manage-status="{{ $user->status }}" aria-label="Manage access for {{ $user->name }}" title="Manage access"><i data-lucide="user-cog"></i></button> @if(! $user->is(auth()->user()))<button class="btn btn-sm btn-light border btn-icon" data-bs-toggle="modal" data-bs-target="#passwordModal" data-password-url="{{ route('users.password', $user) }}" data-password-name="{{ $user->name }}" aria-label="Change password for {{ $user->name }}" title="Change password"><i data-lucide="key-round"></i></button>@endif @endcan</td>
                     </tr>
                 @endforeach
             </tbody>
@@ -52,13 +53,14 @@
             <div class="col-md-4"><label class="form-label">Role <span class="text-danger">*</span></label><select class="form-select" name="role" required>@foreach($roles as $role)<option @selected(old('role') === $role->name)>{{ $role->name }}</option>@endforeach</select></div>
             <div class="col-md-6"><label class="form-label">Department</label><input class="form-control" name="department" value="{{ old('department') }}" maxlength="100"></div>
             <div class="col-md-6"><label class="form-label">Designation</label><input class="form-control" name="designation" value="{{ old('designation') }}" maxlength="100"></div>
-            <div class="col-12"><label class="form-label">Temporary password <span class="text-danger">*</span></label><input type="password" class="form-control" name="password" required minlength="8" autocomplete="new-password"></div>
+            <div class="col-12"><label class="form-label">Password</label><input type="password" class="form-control" name="password" minlength="8" autocomplete="new-password" placeholder="Leave blank to use the default password"><div class="form-text">The user must choose their own password at first sign-in. The default password is set in Settings.</div></div>
         </div></div>
         <div class="modal-footer"><button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary">Create user</button></div>
     </form></div></div>
     @endcan
 
     @can('users.update')
+    <x-password-reset-modal />
     <div class="modal fade" id="manageUserModal" tabindex="-1" aria-labelledby="manageUserTitle"><div class="modal-dialog modal-dialog-centered"><form method="POST" action="#" class="modal-content" data-manage-form>@csrf @method('PUT')
         <div class="modal-header"><div><h5 class="modal-title" id="manageUserTitle">Manage access</h5><small class="text-secondary notranslate" data-manage-label></small></div><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
         <div class="modal-body"><label class="form-label">Role</label><select class="form-select mb-3" name="role" required data-manage-role-input>@foreach($roles as $role)<option>{{ $role->name }}</option>@endforeach</select><label class="form-label">Account status</label><select class="form-select" name="status" required data-manage-status-input><option value="active">Active</option><option value="inactive">Inactive</option></select></div>

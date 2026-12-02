@@ -19,6 +19,15 @@ class TaskUpdateTest extends TestCase
 {
     use RefreshDatabase;
 
+    /**
+     * The scenarios use fixed dates in November 2026, so the clock is pinned just before them.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-11-01 09:00:00');
+    }
+
     /** @return array{User, User, Task} */
     private function workflow(array $attributes = []): array
     {

@@ -68,6 +68,28 @@ class User extends Authenticatable
         return $this->hasMany(ExpenseVoucher::class);
     }
 
+    public function pushDevices(): HasMany
+    {
+        return $this->hasMany(PushDevice::class);
+    }
+
+    /**
+     * Sections of the mobile app this user may open. Attendance is open to every employee.
+     *
+     * @return array{service_jobs: bool, complaints: bool, workflow: bool, attendance: bool, hr: bool, library: bool}
+     */
+    public function appAccess(): array
+    {
+        return [
+            'service_jobs' => $this->canAny(['service_jobs.view_own', 'service_jobs.read']),
+            'complaints' => $this->canAny(['complaints.view_own', 'complaints.read']),
+            'workflow' => $this->canAny(['tasks.view_own', 'tasks.read']),
+            'attendance' => true,
+            'hr' => $this->can('app.hr'),
+            'library' => $this->can('library.read'),
+        ];
+    }
+
     public function payrollEntries(): HasMany
     {
         return $this->hasMany(PayrollEntry::class);
@@ -83,6 +105,8 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'must_change_password' => 'boolean',
+            'password_changed_at' => 'datetime',
             'dashboard_preferences' => 'array',
         ];
     }

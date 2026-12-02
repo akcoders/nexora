@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/access/app_access.dart';
 import '../../core/config/app_info.dart';
 import '../../core/i18n/t.dart';
 import '../../core/theme/app_theme.dart';
@@ -45,6 +46,7 @@ class AppDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final access = AppAccess.of(user);
     final name = user['name']?.toString() ?? 'Field team';
     final subtitle = [user['employee_code'], user['designation'] ?? 'Employee']
         .where((value) => value != null && value.toString().isNotEmpty)
@@ -171,64 +173,74 @@ class AppDrawer extends StatelessWidget {
                     'Notifications',
                     badge: unreadCount,
                   ),
-                  const _Section('Work'),
-                  _item(
-                    MenuDestination.serviceJobs,
-                    LucideIcons.wrench,
-                    'Service jobs',
-                  ),
-                  _item(
-                    MenuDestination.complaints,
-                    LucideIcons.clipboardList,
-                    'Complaint visits',
-                  ),
-                  _item(
-                    MenuDestination.workflow,
-                    LucideIcons.gitBranch,
-                    'Internal workflow',
-                  ),
-                  _item(
-                    MenuDestination.completedWork,
-                    LucideIcons.circleCheckBig,
-                    'Completed work',
-                  ),
-                  _item(
-                    MenuDestination.library,
-                    LucideIcons.bookOpen,
-                    'How-to library',
-                  ),
+                  if (access.anyWork || access.library) const _Section('Work'),
+                  if (access.serviceJobs)
+                    _item(
+                      MenuDestination.serviceJobs,
+                      LucideIcons.wrench,
+                      'Service jobs',
+                    ),
+                  if (access.complaints)
+                    _item(
+                      MenuDestination.complaints,
+                      LucideIcons.clipboardList,
+                      'Complaint visits',
+                    ),
+                  if (access.workflow)
+                    _item(
+                      MenuDestination.workflow,
+                      LucideIcons.gitBranch,
+                      'Internal workflow',
+                    ),
+                  if (access.anyWork)
+                    _item(
+                      MenuDestination.completedWork,
+                      LucideIcons.circleCheckBig,
+                      'Completed work',
+                    ),
+                  if (access.library)
+                    _item(
+                      MenuDestination.library,
+                      LucideIcons.bookOpen,
+                      'How-to library',
+                    ),
                   const _Section('Attendance'),
                   _item(
                     MenuDestination.attendance,
                     LucideIcons.calendarCheck,
                     'My attendance',
                   ),
-                  const _Section('HR & payroll'),
-                  _item(
-                    MenuDestination.hrOverview,
-                    LucideIcons.idCard,
-                    'HR overview',
-                  ),
-                  _item(
-                    MenuDestination.leave,
-                    LucideIcons.calendarPlus,
-                    'Leave requests',
-                  ),
-                  _item(
-                    MenuDestination.vouchers,
-                    LucideIcons.receiptIndianRupee,
-                    'Expense vouchers',
-                  ),
-                  _item(
-                    MenuDestination.payslips,
-                    LucideIcons.walletCards,
-                    'Salary slips',
-                  ),
-                  _item(
-                    MenuDestination.holidays,
-                    LucideIcons.calendarDays,
-                    'Holiday calendar',
-                  ),
+                  if (access.hr) const _Section('HR & payroll'),
+                  if (access.hr)
+                    _item(
+                      MenuDestination.hrOverview,
+                      LucideIcons.idCard,
+                      'HR overview',
+                    ),
+                  if (access.hr)
+                    _item(
+                      MenuDestination.leave,
+                      LucideIcons.calendarPlus,
+                      'Leave requests',
+                    ),
+                  if (access.hr)
+                    _item(
+                      MenuDestination.vouchers,
+                      LucideIcons.receiptIndianRupee,
+                      'Expense vouchers',
+                    ),
+                  if (access.hr)
+                    _item(
+                      MenuDestination.payslips,
+                      LucideIcons.walletCards,
+                      'Salary slips',
+                    ),
+                  if (access.hr)
+                    _item(
+                      MenuDestination.holidays,
+                      LucideIcons.calendarDays,
+                      'Holiday calendar',
+                    ),
                   const _Section('Account'),
                   _item(
                     MenuDestination.profile,
