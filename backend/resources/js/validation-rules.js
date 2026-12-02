@@ -214,7 +214,7 @@ export function sniffKind(bytes) {
 }
 
 const KIND_EXTENSIONS = {
-    jpg: ['jpg', 'jpeg'], png: ['png'], webp: ['webp'], gif: ['gif'], pdf: ['pdf'], zip: ['docx', 'xlsx', 'pptx'], ole: ['doc', 'xls', 'ppt'],
+    jpg: ['jpg', 'jpeg'], png: ['png'], webp: ['webp'], gif: ['gif'], pdf: ['pdf'], zip: ['docx', 'xlsx', 'pptx', 'apk', 'zip'], ole: ['doc', 'xls', 'ppt'],
 };
 
 export const extensionOf = (name) => (String(name).includes('.') ? String(name).split('.').pop().toLowerCase() : '');
