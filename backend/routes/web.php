@@ -170,6 +170,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/notifications/read', [NotificationController::class, 'markAllRead'])->name('notifications.read');
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings.index');
     Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');
+    Route::post('/settings/app-release', [SettingsController::class, 'publishApp'])->name('settings.app-release');
     Route::post('/settings/push-test', [SettingsController::class, 'testPush'])->middleware('throttle:10,1')->name('settings.push-test');
     Route::post('/settings/demo-data', [DemoDataController::class, 'store'])->name('settings.demo-data.store');
     Route::delete('/settings/demo-data', [DemoDataController::class, 'destroy'])->name('settings.demo-data.destroy');
