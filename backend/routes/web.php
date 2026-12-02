@@ -149,6 +149,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/users', [UserManagementController::class, 'index'])->name('users.index');
     Route::post('/users', [UserManagementController::class, 'store'])->name('users.store');
     Route::put('/users/{user}', [UserManagementController::class, 'update'])->name('users.update');
+    Route::post('/users/{user}/password', [UserManagementController::class, 'resetPassword'])->name('users.password');
     Route::resource('employees', EmployeeController::class)->except(['destroy']);
     Route::post('/employees/{employee}/confirm-probation', [EmployeeController::class, 'confirmProbation'])->name('employees.confirm-probation');
     Route::resource('companies', CompanyController::class)->except(['show', 'destroy']);
@@ -164,10 +165,12 @@ Route::middleware('auth')->group(function () {
     Route::post('/payroll/generate', [PayrollController::class, 'generate'])->name('payroll.generate');
     Route::post('/payroll/{payrollRun}/approve', [PayrollController::class, 'approve'])->name('payroll.approve');
     Route::patch('/payroll/entries/{payrollEntry}', [PayrollController::class, 'markPaid'])->name('payroll.entries.update');
+    Route::put('/payroll/entries/{payrollEntry}/adjust', [PayrollController::class, 'adjust'])->name('payroll.entries.adjust');
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
     Route::post('/notifications/read', [NotificationController::class, 'markAllRead'])->name('notifications.read');
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings.index');
     Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');
+    Route::post('/settings/push-test', [SettingsController::class, 'testPush'])->middleware('throttle:10,1')->name('settings.push-test');
     Route::post('/settings/demo-data', [DemoDataController::class, 'store'])->name('settings.demo-data.store');
     Route::delete('/settings/demo-data', [DemoDataController::class, 'destroy'])->name('settings.demo-data.destroy');
     Route::post('/settings/maintenance/{task}', SystemMaintenanceController::class)->whereIn('task', ['migrate', 'seed', 'optimize', 'all'])->name('settings.maintenance');

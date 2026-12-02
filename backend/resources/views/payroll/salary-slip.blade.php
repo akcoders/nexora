@@ -58,6 +58,17 @@
                 <td><span class="label">Paid leave</span><span class="value">{{ number_format((float) $entry->paid_leave_days, 2) }}</span></td>
                 <td><span class="label">Payable days</span><span class="value">{{ number_format((float) $entry->payable_days, 2) }}</span></td>
             </tr>
+            @php
+                $slipProfile = $entry->user->employeeProfile;
+                $account = (string) data_get($slipProfile, 'bank_details.account_number');
+                $pan = (string) data_get($slipProfile, 'identity_documents.pan');
+            @endphp
+            <tr>
+                <td><span class="label">UAN / PF no.</span><span class="value">{{ data_get($slipProfile, 'verification.uan') ?: (data_get($slipProfile, 'verification.pf_number') ?: '—') }}</span></td>
+                <td><span class="label">ESIC no.</span><span class="value">{{ data_get($slipProfile, 'verification.esic') ?: '—' }}</span></td>
+                <td><span class="label">PAN</span><span class="value">{{ $pan !== '' ? $pan : '—' }}</span></td>
+                <td><span class="label">Bank account</span><span class="value">{{ $account !== '' ? str_repeat('X', max(strlen($account) - 4, 0)).substr($account, -4) : '—' }}</span></td>
+            </tr>
         </table>
     </section>
 
@@ -68,7 +79,7 @@
                 <thead><tr><th>Component</th><th class="amount">Amount (₹)</th></tr></thead>
                 <tbody>
                     @foreach($entry->earnings as $name => $amount)
-                        <tr><td>{{ str($name)->headline() }}</td><td class="amount">{{ number_format((float) $amount, 2) }}</td></tr>
+                        <tr><td>{{ \App\Services\PayrollStatutory::label($name) }}</td><td class="amount">{{ number_format((float) $amount, 2) }}</td></tr>
                     @endforeach
                     <tr class="total"><td>Gross earnings</td><td class="amount">{{ number_format((float) $entry->gross_amount, 2) }}</td></tr>
                 </tbody>
@@ -80,7 +91,7 @@
                 <thead><tr><th>Component</th><th class="amount">Amount (₹)</th></tr></thead>
                 <tbody>
                     @foreach($entry->deductions as $name => $amount)
-                        <tr><td>{{ str($name)->headline() }}</td><td class="amount">{{ number_format((float) $amount, 2) }}</td></tr>
+                        <tr><td>{{ \App\Services\PayrollStatutory::label($name) }}</td><td class="amount">{{ number_format((float) $amount, 2) }}</td></tr>
                     @endforeach
                     <tr class="total"><td>Total deductions</td><td class="amount">{{ number_format((float) $entry->deduction_amount, 2) }}</td></tr>
                 </tbody>
@@ -95,6 +106,17 @@
             <td><small>Net salary</small><strong class="net">₹{{ number_format((float) $entry->net_amount, 2) }}</strong></td>
         </tr></table>
     </section>
+
+    @php $statutory = $entry->statutory ?? []; @endphp
+    @if((float) ($statutory['employer_pf'] ?? 0) > 0 || (float) ($statutory['employer_esic'] ?? 0) > 0)
+        <section class="section">
+            <div class="section-title">Employer contributions (not deducted from salary)</div>
+            <table class="lines"><tbody>
+                @if((float) ($statutory['employer_pf'] ?? 0) > 0)<tr><td>Employer provident fund (on PF wage ₹{{ number_format((float) ($statutory['pf_wage'] ?? 0), 2) }})</td><td class="amount">{{ number_format((float) $statutory['employer_pf'], 2) }}</td></tr>@endif
+                @if((float) ($statutory['employer_esic'] ?? 0) > 0)<tr><td>Employer ESIC</td><td class="amount">{{ number_format((float) $statutory['employer_esic'], 2) }}</td></tr>@endif
+            </tbody></table>
+        </section>
+    @endif
 
     <footer class="footer">This is a system-generated salary slip and does not require a signature. Generated {{ now()->format('d M Y, h:i A') }}.</footer>
 </body>

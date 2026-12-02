@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\LibraryController;
 use App\Http\Controllers\Api\LibraryFileController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PremisesController;
+use App\Http\Controllers\Api\PushDeviceController;
 use App\Http\Controllers\Api\ServiceJobController;
 use App\Http\Controllers\Api\TaskController;
 use Illuminate\Support\Facades\Route;
@@ -16,6 +17,8 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     Route::get('/app-config', AppConfigController::class);
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');
+    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
     // Library documents open in the app's viewer from the temporary signed URL in the guide detail.
     Route::get('/library/files/{resource}', LibraryFileController::class)->middleware('signed')->whereNumber('resource')->name('api.library.files');
 
@@ -23,6 +26,9 @@ Route::prefix('v1')->group(function () {
         Route::get('/auth/me', [AuthController::class, 'me']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
         Route::patch('/auth/language', [AuthController::class, 'updateLanguage']);
+        Route::post('/auth/change-password', [AuthController::class, 'changePassword'])->middleware('throttle:10,1');
+        Route::post('/push/devices', [PushDeviceController::class, 'store']);
+        Route::post('/push/devices/remove', [PushDeviceController::class, 'destroy']);
         Route::get('/notifications', [NotificationController::class, 'index']);
         Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead']);
         Route::post('/notifications/{notification}/read', [NotificationController::class, 'markRead']);

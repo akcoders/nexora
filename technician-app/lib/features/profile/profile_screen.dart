@@ -11,6 +11,7 @@ import '../../core/i18n/t.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ui.dart';
 import '../auth/auth_controller.dart';
+import '../auth/change_password_screen.dart';
 import '../auth/sign_out.dart';
 import '../hr/hr_self_service_screen.dart';
 
@@ -26,7 +27,9 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final user = context.watch<AuthController>().user ?? const {};
+    final auth = context.watch<AuthController>();
+    final user = auth.user ?? const {};
+    final access = auth.access;
     final language = context.watch<AppLanguageController>();
     final profile = user['employee_profile'] is Map
         ? Map<String, dynamic>.from(user['employee_profile'])
@@ -134,36 +137,38 @@ class ProfileScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          SectionCard(
-            title: 'HR & payroll',
-            icon: LucideIcons.briefcaseBusiness,
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Column(
-              children: [
-                _Tile(
-                  icon: LucideIcons.idCard,
-                  title: 'HR overview & leave balance',
-                  onTap: () => onOpenHr(HrTab.overview),
-                ),
-                _Tile(
-                  icon: LucideIcons.calendarPlus,
-                  title: 'Leave requests',
-                  onTap: () => onOpenHr(HrTab.leave),
-                ),
-                _Tile(
-                  icon: LucideIcons.receiptIndianRupee,
-                  title: 'Expense vouchers',
-                  onTap: () => onOpenHr(HrTab.vouchers),
-                ),
-                _Tile(
-                  icon: LucideIcons.walletCards,
-                  title: 'Salary slips',
-                  onTap: () => onOpenHr(HrTab.payslips),
-                ),
-              ],
+          if (access.hr) ...[
+            const SizedBox(height: 12),
+            SectionCard(
+              title: 'HR & payroll',
+              icon: LucideIcons.briefcaseBusiness,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(
+                children: [
+                  _Tile(
+                    icon: LucideIcons.idCard,
+                    title: 'HR overview & leave balance',
+                    onTap: () => onOpenHr(HrTab.overview),
+                  ),
+                  _Tile(
+                    icon: LucideIcons.calendarPlus,
+                    title: 'Leave requests',
+                    onTap: () => onOpenHr(HrTab.leave),
+                  ),
+                  _Tile(
+                    icon: LucideIcons.receiptIndianRupee,
+                    title: 'Expense vouchers',
+                    onTap: () => onOpenHr(HrTab.vouchers),
+                  ),
+                  _Tile(
+                    icon: LucideIcons.walletCards,
+                    title: 'Salary slips',
+                    onTap: () => onOpenHr(HrTab.payslips),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 12),
           SectionCard(
             title: 'App settings',
@@ -171,6 +176,16 @@ class ProfileScreen extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Column(
               children: [
+                _Tile(
+                  icon: LucideIcons.keyRound,
+                  title: 'Change password',
+                  onTap: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ChangePasswordScreen(),
+                    ),
+                  ),
+                ),
                 _Tile(
                   icon: LucideIcons.languages,
                   title: 'App language',

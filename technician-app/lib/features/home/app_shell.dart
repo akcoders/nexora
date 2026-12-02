@@ -6,14 +6,18 @@ import 'package:provider/provider.dart';
 import '../../core/i18n/app_language.dart';
 import '../../core/i18n/language_picker.dart';
 import '../../core/i18n/t.dart';
+import '../../core/access/app_access.dart';
 import '../../core/network/api_client.dart';
+import '../../core/notifications/push_notification_service.dart';
 import '../attendance/attendance_screen.dart';
 import '../auth/auth_controller.dart';
 import '../auth/sign_out.dart';
+import '../complaints/complaint_visit_screen.dart';
 import '../hr/hr_self_service_screen.dart';
 import '../library/library_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../profile/profile_screen.dart';
+import '../service_jobs/service_job_detail_screen.dart';
 import '../tasks/tasks_screen.dart';
 import 'app_drawer.dart';
 import 'home_screen.dart';
@@ -40,12 +44,87 @@ class _AppShellState extends State<AppShell> {
   int workTab = WorkTab.jobs;
   int homeRefresh = 0;
   int unreadCount = 0;
+  late final PushNotificationService push;
+
+  AppAccess get access => context.read<AuthController>().access;
 
   @override
   void initState() {
     super.initState();
+    push = context.read<PushNotificationService>();
+    push.received.addListener(refreshUnread);
     _restoreNavigation();
     refreshUnread();
+    // Opens the screen for a notification tapped while the app was closed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) push.attach(_openFromPush);
+    });
+  }
+
+  @override
+  void dispose() {
+    push.received.removeListener(refreshUnread);
+    push.detach();
+    super.dispose();
+  }
+
+  /// Work tabs this user may open, in display order.
+  static List<int> workTabsFor(AppAccess access) => [
+    if (access.serviceJobs) WorkTab.jobs,
+    if (access.complaints) WorkTab.complaints,
+    if (access.workflow) WorkTab.workflow,
+    if (access.anyWork) WorkTab.completed,
+  ];
+
+  int _allowedTab(int tab) {
+    final tabs = workTabsFor(access);
+    return tabs.contains(tab) || tabs.isEmpty ? tab : tabs.first;
+  }
+
+  void _openFromPush(Map<String, dynamic> data) {
+    if (!mounted) return;
+    refreshUnread();
+    final allowed = access;
+    final type = data['type']?.toString() ?? '';
+    int? id(String key) => int.tryParse(data[key]?.toString() ?? '');
+    Future<void> open(Widget page) =>
+        Navigator.push<void>(context, MaterialPageRoute(builder: (_) => page));
+
+    if (type == 'workflow_task' || type == 'task' || type.endsWith('_task')) {
+      if (!allowed.workflow) return navigate(AppPage.alerts);
+      navigate(AppPage.work, tab: WorkTab.workflow);
+      final taskId = id('task_id');
+      if (taskId != null) {
+        showTaskDetails(
+          context,
+          taskId,
+          onUpdated: () {
+            if (mounted) setState(() => homeRefresh++);
+          },
+        );
+      }
+    } else if (type == 'complaint_visit') {
+      if (!allowed.complaints) return navigate(AppPage.alerts);
+      navigate(AppPage.work, tab: WorkTab.complaints);
+      final visitId = id('complaint_visit_id');
+      if (visitId != null) open(ComplaintVisitScreen(visitId: visitId));
+    } else if (type == 'service_job') {
+      if (!allowed.serviceJobs) return navigate(AppPage.alerts);
+      navigate(AppPage.work, tab: WorkTab.jobs);
+      final jobId = id('service_job_id');
+      if (jobId != null) open(ServiceJobDetailScreen(serviceJobId: jobId));
+    } else if (type == 'attendance') {
+      navigate(AppPage.attendance);
+    } else if (const {'leave', 'expense', 'payroll'}.contains(type) &&
+        allowed.hr) {
+      openHr(switch (type) {
+        'leave' => HrTab.leave,
+        'expense' => HrTab.vouchers,
+        _ => HrTab.payslips,
+      });
+    } else {
+      navigate(AppPage.alerts);
+    }
   }
 
   Future<void> _restoreNavigation() async {
@@ -82,6 +161,8 @@ class _AppShellState extends State<AppShell> {
   void openMenu() => scaffoldKey.currentState?.openDrawer();
 
   void navigate(int value, {int? tab}) {
+    if (value == AppPage.work && !access.anyWork) value = AppPage.home;
+    if (tab != null) tab = _allowedTab(tab);
     setState(() {
       if (value == AppPage.home && index != AppPage.home) homeRefresh++;
       index = value;
@@ -107,7 +188,7 @@ class _AppShellState extends State<AppShell> {
   }
 
   MenuDestination get _selectedDestination => switch (index) {
-    AppPage.work => switch (workTab) {
+    AppPage.work => switch (_allowedTab(workTab)) {
       WorkTab.complaints => MenuDestination.complaints,
       WorkTab.workflow => MenuDestination.workflow,
       WorkTab.completed => MenuDestination.completedWork,
@@ -171,8 +252,45 @@ class _AppShellState extends State<AppShell> {
       language.translate(label);
     }
 
+    final access = AppAccess.of(user);
+    // The Work page disappears for roles without any field or workflow access.
+    final pages = [
+      AppPage.home,
+      if (access.anyWork) AppPage.work,
+      AppPage.attendance,
+      AppPage.alerts,
+      AppPage.profile,
+    ];
+    final page = pages.contains(index) ? index : AppPage.home;
+    NavigationDestination destination(int value) => switch (value) {
+      AppPage.work => NavigationDestination(
+        icon: const Icon(LucideIcons.briefcaseBusiness),
+        label: context.tr('Work'),
+      ),
+      AppPage.attendance => NavigationDestination(
+        icon: const Icon(LucideIcons.calendarCheck),
+        label: context.tr('Attendance'),
+      ),
+      AppPage.alerts => NavigationDestination(
+        icon: Badge(
+          isLabelVisible: unreadCount > 0,
+          label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
+          child: const Icon(LucideIcons.bell),
+        ),
+        label: context.tr('Alerts'),
+      ),
+      AppPage.profile => NavigationDestination(
+        icon: const Icon(LucideIcons.userRound),
+        label: context.tr('Profile'),
+      ),
+      _ => NavigationDestination(
+        icon: const Icon(LucideIcons.house),
+        label: context.tr('Home'),
+      ),
+    };
+
     return PopScope(
-      canPop: index == AppPage.home,
+      canPop: page == AppPage.home,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) navigate(AppPage.home);
       },
@@ -193,42 +311,17 @@ class _AppShellState extends State<AppShell> {
             border: Border(top: BorderSide(color: Color(0xFFE1E6EE))),
           ),
           child: NavigationBar(
-            selectedIndex: index,
+            selectedIndex: pages.indexOf(page),
             labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
             onDestinationSelected: (value) {
-              navigate(value);
-              if (value == AppPage.alerts) refreshUnread();
+              navigate(pages[value]);
+              if (pages[value] == AppPage.alerts) refreshUnread();
             },
-            destinations: [
-              NavigationDestination(
-                icon: const Icon(LucideIcons.house),
-                label: context.tr('Home'),
-              ),
-              NavigationDestination(
-                icon: const Icon(LucideIcons.briefcaseBusiness),
-                label: context.tr('Work'),
-              ),
-              NavigationDestination(
-                icon: const Icon(LucideIcons.calendarCheck),
-                label: context.tr('Attendance'),
-              ),
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: unreadCount > 0,
-                  label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
-                  child: const Icon(LucideIcons.bell),
-                ),
-                label: context.tr('Alerts'),
-              ),
-              NavigationDestination(
-                icon: const Icon(LucideIcons.userRound),
-                label: context.tr('Profile'),
-              ),
-            ],
+            destinations: [for (final value in pages) destination(value)],
           ),
         ),
         body: IndexedStack(
-          index: index,
+          index: page,
           children: [
             HomeScreen(
               onNavigate: navigate,
@@ -237,7 +330,16 @@ class _AppShellState extends State<AppShell> {
               onOpenLibrary: openLibrary,
               refreshKey: homeRefresh,
             ),
-            TasksScreen(initialTab: workTab, onOpenMenu: openMenu),
+            if (access.anyWork)
+              TasksScreen(
+                // Rebuilt when the role's sections change so the tabs match.
+                key: ValueKey('work${access.signature}'),
+                tabs: workTabsFor(access),
+                initialTab: _allowedTab(workTab),
+                onOpenMenu: openMenu,
+              )
+            else
+              const SizedBox.shrink(),
             AttendanceScreen(onOpenMenu: openMenu),
             NotificationsScreen(
               onOpenMenu: openMenu,

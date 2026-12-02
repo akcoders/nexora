@@ -8,7 +8,8 @@ use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\User;
-use App\Services\OneSignalService;
+use App\Notifications\GeneralNotification;
+use App\Support\Notifier;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -76,7 +77,7 @@ class HrController extends Controller
         return back()->with('success', 'Leave type created.');
     }
 
-    public function reviewLeave(Request $request, LeaveRequest $leaveRequest, OneSignalService $oneSignal): RedirectResponse
+    public function reviewLeave(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
         abort_unless($request->user()->can('leaves.approve'), 403);
         abort_unless($leaveRequest->status === 'pending', 422, 'This leave request is already reviewed.');
@@ -102,12 +103,12 @@ class HrController extends Controller
                 'reviewed_at' => now(),
             ]);
         });
-        $oneSignal->sendToUser($leaveRequest->user, 'Leave request '.str($validated['decision'])->headline(), $leaveRequest->from_date->format('d M').' – '.$leaveRequest->to_date->format('d M'), ['type' => 'leave_request', 'id' => $leaveRequest->id]);
+        Notifier::user($leaveRequest->user, new GeneralNotification('Leave request '.$validated['decision'], $leaveRequest->from_date->format('d M').' – '.$leaveRequest->to_date->format('d M Y').(filled($validated['review_remark'] ?? null) ? ' · '.$validated['review_remark'] : ''), 'leave', ['leave_request_id' => $leaveRequest->id], $validated['decision'] === 'approved' ? 'calendar-check' : 'calendar-x'));
 
         return back()->with('success', 'Leave request reviewed.');
     }
 
-    public function reviewVoucher(Request $request, ExpenseVoucher $expenseVoucher, OneSignalService $oneSignal): RedirectResponse
+    public function reviewVoucher(Request $request, ExpenseVoucher $expenseVoucher): RedirectResponse
     {
         abort_unless($request->user()->can('vouchers.approve'), 403);
         abort_unless($expenseVoucher->status === 'pending', 422, 'This voucher is already reviewed.');
@@ -121,7 +122,7 @@ class HrController extends Controller
             'review_remark' => $validated['review_remark'] ?? null,
             'reviewed_at' => now(),
         ]);
-        $oneSignal->sendToUser($expenseVoucher->user, 'Expense voucher '.str($validated['decision'])->headline(), $expenseVoucher->voucher_no.' · ₹'.number_format((float) $expenseVoucher->amount, 2), ['type' => 'expense_voucher', 'id' => $expenseVoucher->id]);
+        Notifier::user($expenseVoucher->user, new GeneralNotification('Expense voucher '.$validated['decision'], $expenseVoucher->voucher_no.' · ₹'.number_format((float) $expenseVoucher->amount, 2).(filled($validated['review_remark'] ?? null) ? ' · '.$validated['review_remark'] : ''), 'expense', ['expense_voucher_id' => $expenseVoucher->id], 'receipt'));
 
         return back()->with('success', 'Expense voucher reviewed.');
     }

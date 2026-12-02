@@ -5,7 +5,7 @@
 
     <div class="nx-form-theme-sky">
         <div class="nx-page-header">
-            <div><div class="nx-page-kicker">Administration</div><h2>Workspace configuration</h2><p>Company identity, attendance rules, complaint numbering and push notification credentials.</p></div>
+            <div><div class="nx-page-kicker">Administration</div><h2>Workspace configuration</h2><p>Company identity, attendance rules, user passwords, payroll rules and push notification credentials.</p></div>
             <div class="nx-page-actions"><button class="btn btn-primary" form="settingsForm"><i data-lucide="save"></i>Save settings</button></div>
         </div>
 
@@ -52,12 +52,42 @@
                         </div>
                     </section>
                     <section class="nx-card p-4">
-                        <div class="d-flex align-items-center gap-3 mb-4"><span class="nx-metric-icon"><i data-lucide="bell-ring"></i></span><div><h2 class="h6 fw-bold mb-1">OneSignal push notifications</h2><div class="small text-secondary">Mobile push credentials used for task, workflow, leave and expense alerts.</div></div></div>
-                        <div class="row g-3"><div class="col-12"><label class="form-label">OneSignal App ID</label><input class="form-control" name="onesignal_app_id" value="{{ old('onesignal_app_id',$settings['onesignal_app_id']??'') }}" placeholder="00000000-0000-0000-0000-000000000000" data-v="uuid"></div><div class="col-12"><label class="form-label">REST API Key</label><input type="password" class="form-control" name="onesignal_rest_api_key" placeholder="{{ $hasOneSignalKey?'Stored securely — leave blank to keep':'Enter API key' }}" maxlength="500"><div class="form-text">The key is encrypted before storage.</div></div></div>
+                        <div class="d-flex align-items-center gap-3 mb-4"><span class="nx-metric-icon"><i data-lucide="key-round"></i></span><div><h2 class="h6 fw-bold mb-1">User accounts & passwords</h2><div class="small text-secondary">New employees and users get this default password and must choose their own at first sign-in. HR can reset anyone back to it.</div></div></div>
+                        <div class="row g-3">
+                            <div class="col-md-6"><label class="form-label">Default password</label><input type="password" class="form-control" name="default_user_password" placeholder="{{ $hasDefaultPassword ? 'Stored securely - leave blank to keep' : 'Built-in default: '.config('nexora.default_user_password') }}" minlength="8" maxlength="72" autocomplete="new-password"><div class="form-text">At least 8 characters. Stored encrypted.</div></div>
+                        </div>
+                    </section>
+                    <section class="nx-card p-4">
+                        <div class="d-flex align-items-center gap-3 mb-4"><span class="nx-metric-icon"><i data-lucide="scale"></i></span><div><h2 class="h6 fw-bold mb-1">Payroll statutory rules</h2><div class="small text-secondary">Used when an employee's PF, ESIC or professional tax is set to Automatic. Change a value here when the government revises it.</div></div></div>
+                        <div class="row g-3">
+                            <div class="col-md-4"><label class="form-label">Professional tax state</label><select class="form-select" name="payroll_pt_state">@foreach($ptStates as $state)<option @selected(old('payroll_pt_state', $settings['payroll_pt_state'] ?? 'Maharashtra') === $state)>{{ $state }}</option>@endforeach</select><div class="form-text">Monthly slab of this state is applied.</div></div>
+                            <div class="col-md-4"><label class="form-label">PF rate (% of basic)</label><input type="number" step=".01" min="0" max="50" class="form-control" name="payroll_pf_percent" value="{{ old('payroll_pf_percent', $settings['payroll_pf_percent'] ?? 12) }}"></div>
+                            <div class="col-md-4"><label class="form-label">PF wage ceiling (₹)</label><input type="number" step="1" min="0" class="form-control" name="payroll_pf_wage_ceiling" value="{{ old('payroll_pf_wage_ceiling', $settings['payroll_pf_wage_ceiling'] ?? 15000) }}"></div>
+                            <div class="col-md-4"><label class="form-label">ESIC employee rate (%)</label><input type="number" step=".01" min="0" max="20" class="form-control" name="payroll_esic_percent" value="{{ old('payroll_esic_percent', $settings['payroll_esic_percent'] ?? 0.75) }}"></div>
+                            <div class="col-md-4"><label class="form-label">ESIC employer rate (%)</label><input type="number" step=".01" min="0" max="20" class="form-control" name="payroll_esic_employer_percent" value="{{ old('payroll_esic_employer_percent', $settings['payroll_esic_employer_percent'] ?? 3.25) }}"></div>
+                            <div class="col-md-4"><label class="form-label">ESIC gross ceiling (₹)</label><input type="number" step="1" min="0" class="form-control" name="payroll_esic_wage_ceiling" value="{{ old('payroll_esic_wage_ceiling', $settings['payroll_esic_wage_ceiling'] ?? 21000) }}"></div>
+                        </div>
+                    </section>
+                    <section class="nx-card p-4" id="push-notifications">
+                        <div class="d-flex align-items-center gap-3 mb-4"><span class="nx-metric-icon"><i data-lucide="bell-ring"></i></span><div><h2 class="h6 fw-bold mb-1">OneSignal push notifications</h2><div class="small text-secondary">Credentials for mobile push: workflow, complaint visits, service jobs, attendance, leave, expenses and payslips.</div></div><span class="badge ms-auto {{ filled($settings['onesignal_app_id'] ?? null) && $hasOneSignalKey ? 'badge-soft-success' : 'badge-soft-warning' }}">{{ filled($settings['onesignal_app_id'] ?? null) && $hasOneSignalKey ? 'Configured' : 'Not configured' }}</span></div>
+                        <div class="row g-3">
+                            <div class="col-md-6"><label class="form-label">OneSignal App ID</label><input class="form-control notranslate" name="onesignal_app_id" value="{{ old('onesignal_app_id',$settings['onesignal_app_id']??'') }}" placeholder="00000000-0000-0000-0000-000000000000" data-v="uuid"><div class="form-text">OneSignal → Settings → Keys & IDs.</div></div>
+                            <div class="col-md-6"><label class="form-label">REST API key</label><input type="password" class="form-control" name="onesignal_rest_api_key" placeholder="{{ $hasOneSignalKey?'Stored securely - leave blank to keep':'Enter the App API key' }}" maxlength="500" autocomplete="off"><div class="form-text">App API key (starts with os_v2_app_). Encrypted before storage.</div></div>
+                            <div class="col-md-6"><label class="form-label">Android notification channel ID <span class="text-secondary fw-normal">(optional)</span></label><input class="form-control notranslate" name="onesignal_android_channel_id" value="{{ old('onesignal_android_channel_id',$settings['onesignal_android_channel_id']??'') }}" placeholder="Leave blank for the default channel" data-v="uuid"><div class="form-text">Only if you created a custom channel (sound / importance) in OneSignal.</div></div>
+                            <div class="col-md-6"><label class="form-label">Phones registered</label><div class="form-control bg-light notranslate">{{ $pushDevices }} phone{{ $pushDevices === 1 ? '' : 's' }} · {{ $pushUsers }} user{{ $pushUsers === 1 ? '' : 's' }}</div><div class="form-text">A phone registers itself when the user signs in to the mobile app (v1.6.0+) and allows notifications.</div></div>
+                        </div>
+                        <div class="alert alert-light border small mt-3 mb-0">Android delivery also needs the Firebase service account JSON uploaded in OneSignal → Settings → Push & In-App → Google Android (FCM) for app package <span class="notranslate">in.webignitors.nexora_technician</span>. Save the settings, then use <b>Send test notification</b> below.</div>
                     </section>
                 </form>
 
                 @can('settings.update')
+                    <section class="nx-card p-4">
+                        <div class="d-flex align-items-center gap-3"><span class="nx-metric-icon"><i data-lucide="send"></i></span><div class="min-w-0"><h2 class="h6 fw-bold mb-1">Send test notification</h2><div class="small text-secondary">Sends a push with the saved credentials to one user's phone and shows OneSignal's answer if it fails.</div></div></div>
+                        <form class="row g-2 mt-3" method="POST" action="{{ route('settings.push-test') }}">@csrf
+                            <div class="col-sm-8"><select class="form-select" name="user_id" required data-searchable data-placeholder="Select a user with a registered phone">@forelse($pushRecipients as $recipient)<option value="{{ $recipient->id }}" @selected($recipient->id === auth()->id())>{{ $recipient->name }}@if($recipient->employee_code) · {{ $recipient->employee_code }}@endif</option>@empty<option value="{{ auth()->id() }}">{{ auth()->user()->name }} (no phone registered yet)</option>@endforelse</select></div>
+                            <div class="col-sm-4"><button class="btn btn-outline-primary w-100"><i data-lucide="send" style="width:17px"></i>Send test notification</button></div>
+                        </form>
+                    </section>
                     <section class="nx-card p-4">
                         <div class="d-flex align-items-center gap-3">
                             <span class="nx-metric-icon"><i data-lucide="flask-conical"></i></span>

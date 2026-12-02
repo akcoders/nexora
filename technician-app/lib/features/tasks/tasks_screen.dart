@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -7,7 +9,9 @@ import 'package:provider/provider.dart';
 
 import '../../core/i18n/t.dart';
 import '../../core/network/api_client.dart';
+import '../../core/network/paging.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/launchers.dart';
 import '../../core/widgets/ui.dart';
 import '../auth/auth_controller.dart';
 import '../complaints/complaint_visit_list.dart';
@@ -38,6 +42,103 @@ Future<void> showTaskDetails(
   ),
 );
 
+/// Opens a workflow attachment. The file sits behind the API token, so it is
+/// downloaded here; photos open in the app.
+Future<void> _openTaskAttachment(
+  BuildContext context, {
+  required Map<dynamic, dynamic> action,
+  required int index,
+  required Map<dynamic, dynamic> file,
+}) async {
+  final name = file['name']?.toString() ?? 'Attachment';
+  if (file['url'] != null) {
+    await openExternal(context, Uri.parse(file['url'].toString()));
+    return;
+  }
+  final isImage = RegExp(
+    r'\.(jpe?g|png|webp)$',
+    caseSensitive: false,
+  ).hasMatch(name);
+  if (!isImage) {
+    showAppSnack(
+      context,
+      context.tr('Open this file from the web portal. Photos open here.'),
+    );
+    return;
+  }
+  final download = context.read<ApiClient>().dio.get<List<int>>(
+    'tasks/${action['task_id']}/actions/${action['id']}/attachments/$index',
+    options: Options(responseType: ResponseType.bytes),
+  );
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Dialog(
+      insetPadding: const EdgeInsets.all(12),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(dialogContext),
+                  icon: const Icon(LucideIcons.x, size: 20),
+                ),
+              ],
+            ),
+          ),
+          Flexible(
+            child: FutureBuilder<Response<List<int>>>(
+              future: download,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const SizedBox(height: 220, child: LoadingView());
+                }
+                final bytes = snapshot.data?.data;
+                if (snapshot.hasError || bytes == null || bytes.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: T(
+                      snapshot.hasError
+                          ? apiErrorMessage(
+                              snapshot.error!,
+                              'Unable to open this attachment.',
+                            )
+                          : 'Unable to open this attachment.',
+                    ),
+                  );
+                }
+                return InteractiveViewer(
+                  maxScale: 5,
+                  child: Image.memory(
+                    Uint8List.fromList(bytes),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: T('Unable to show this photo.'),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 String _updatesLabel(int count) =>
     '$count ${count == 1 ? 'update' : 'updates'}';
 
@@ -53,8 +154,16 @@ class TasksScreen extends StatefulWidget {
     super.key,
     required this.initialTab,
     required this.onOpenMenu,
+    this.tabs = const [
+      WorkTab.jobs,
+      WorkTab.complaints,
+      WorkTab.workflow,
+      WorkTab.completed,
+    ],
   });
 
+  /// [WorkTab] ids this user may open, in display order.
+  final List<int> tabs;
   final int initialTab;
   final VoidCallback onOpenMenu;
 
@@ -78,9 +187,10 @@ class _TasksScreenState extends State<TasksScreen>
   @override
   void initState() {
     super.initState();
+    final initial = widget.tabs.indexOf(widget.initialTab);
     tabs = TabController(
-      length: WorkTab.count,
-      initialIndex: widget.initialTab,
+      length: widget.tabs.length,
+      initialIndex: initial < 0 ? 0 : initial,
       vsync: this,
     );
   }
@@ -88,9 +198,11 @@ class _TasksScreenState extends State<TasksScreen>
   @override
   void didUpdateWidget(covariant TasksScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final target = widget.tabs.indexOf(widget.initialTab);
     if (oldWidget.initialTab != widget.initialTab &&
-        tabs.index != widget.initialTab) {
-      tabs.animateTo(widget.initialTab);
+        target >= 0 &&
+        tabs.index != target) {
+      tabs.animateTo(target);
     }
   }
 
@@ -101,16 +213,18 @@ class _TasksScreenState extends State<TasksScreen>
   }
 
   Future<List<dynamic>> loadTasks({String? status, String? scope}) async {
-    final response = await context.read<ApiClient>().dio.get(
+    return fetchAllPages(
+      context.read<ApiClient>().dio,
       'tasks',
-      queryParameters: {'type': 'workflow', 'status': ?status, 'scope': ?scope},
+      query: {'type': 'workflow', 'status': ?status, 'scope': ?scope},
     );
-    return List<dynamic>.from(response.data['data'] ?? []);
   }
 
   Future<List<dynamic>> loadServiceJobs({bool completed = false}) async {
-    final response = await context.read<ApiClient>().dio.get('service-jobs');
-    final jobs = List<dynamic>.from(response.data['data'] ?? []);
+    final jobs = await fetchAllPages(
+      context.read<ApiClient>().dio,
+      'service-jobs',
+    );
     return jobs
         .where((job) => completed == closedJobStatuses.contains(job['status']))
         .toList();
@@ -126,10 +240,14 @@ class _TasksScreenState extends State<TasksScreen>
       }
     }
 
+    Future<List<dynamic>> none() async => const [];
+    bool has(int tab) => widget.tabs.contains(tab);
     final results = await Future.wait([
-      safe(() => loadServiceJobs(completed: true)),
-      safe(() => fetchComplaintVisits(context, scope: 'completed')),
-      safe(() => loadTasks(status: 'closed')),
+      has(WorkTab.jobs) ? safe(() => loadServiceJobs(completed: true)) : none(),
+      has(WorkTab.complaints)
+          ? safe(() => fetchComplaintVisits(context, scope: 'completed'))
+          : none(),
+      has(WorkTab.workflow) ? safe(() => loadTasks(status: 'closed')) : none(),
     ]);
     return [
       for (final item in results[0])
@@ -151,6 +269,72 @@ class _TasksScreenState extends State<TasksScreen>
     ),
   );
 
+  Widget _tabLabel(int tab) => switch (tab) {
+    WorkTab.jobs => _tab(LucideIcons.wrench, 'Service jobs'),
+    WorkTab.complaints => _tab(LucideIcons.clipboardList, 'Complaints'),
+    WorkTab.workflow => _tab(LucideIcons.gitBranch, 'Workflow'),
+    _ => _tab(LucideIcons.circleCheckBig, 'Completed'),
+  };
+
+  Widget _tabBody(int tab) => switch (tab) {
+    WorkTab.jobs => _ServiceJobList(
+      key: ValueKey('jobs$reload'),
+      future: loadServiceJobs(),
+      onRefresh: refresh,
+    ),
+    WorkTab.complaints => ComplaintVisitList(
+      key: ValueKey('complaints$reload'),
+    ),
+    WorkTab.workflow => Column(
+      children: [
+        _FilterBar(
+          options: const {'pending': 'Pending', 'overdue': 'Overdue'},
+          selected: workflowOverdue ? 'overdue' : 'pending',
+          onSelected: (value) =>
+              setState(() => workflowOverdue = value == 'overdue'),
+        ),
+        Expanded(
+          child: _TaskList(
+            key: ValueKey('workflow$reload$workflowOverdue'),
+            future: loadTasks(
+              scope: 'open',
+              status: workflowOverdue ? 'overdue' : null,
+            ),
+            title: workflowOverdue ? 'Overdue workflow' : 'My workflow',
+            subtitle: workflowOverdue
+                ? 'Past the original due date'
+                : 'Pending work assigned to you',
+            onRefresh: refresh,
+          ),
+        ),
+      ],
+    ),
+    _ => Column(
+      children: [
+        _FilterBar(
+          options: {
+            'all': 'All',
+            if (widget.tabs.contains(WorkTab.jobs))
+              'service_job': 'Service jobs',
+            if (widget.tabs.contains(WorkTab.complaints))
+              'complaint': 'Complaints',
+            if (widget.tabs.contains(WorkTab.workflow)) 'workflow': 'Workflow',
+          },
+          selected: completedFilter,
+          onSelected: (value) => setState(() => completedFilter = value),
+        ),
+        Expanded(
+          child: _ClosedWorkList(
+            key: ValueKey('closed$reload'),
+            future: loadClosedWork(),
+            filter: completedFilter,
+            onRefresh: refresh,
+          ),
+        ),
+      ],
+    ),
+  };
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -167,70 +351,12 @@ class _TasksScreenState extends State<TasksScreen>
       bottom: TabBar(
         controller: tabs,
         isScrollable: true,
-        tabs: [
-          _tab(LucideIcons.wrench, 'Service jobs'),
-          _tab(LucideIcons.clipboardList, 'Complaints'),
-          _tab(LucideIcons.gitBranch, 'Workflow'),
-          _tab(LucideIcons.circleCheckBig, 'Completed'),
-        ],
+        tabs: [for (final tab in widget.tabs) _tabLabel(tab)],
       ),
     ),
     body: TabBarView(
       controller: tabs,
-      children: [
-        _ServiceJobList(
-          key: ValueKey('jobs$reload'),
-          future: loadServiceJobs(),
-          onRefresh: refresh,
-        ),
-        ComplaintVisitList(key: ValueKey('complaints$reload')),
-        Column(
-          children: [
-            _FilterBar(
-              options: const {'pending': 'Pending', 'overdue': 'Overdue'},
-              selected: workflowOverdue ? 'overdue' : 'pending',
-              onSelected: (value) =>
-                  setState(() => workflowOverdue = value == 'overdue'),
-            ),
-            Expanded(
-              child: _TaskList(
-                key: ValueKey('workflow$reload$workflowOverdue'),
-                future: loadTasks(
-                  scope: 'open',
-                  status: workflowOverdue ? 'overdue' : null,
-                ),
-                title: workflowOverdue ? 'Overdue workflow' : 'My workflow',
-                subtitle: workflowOverdue
-                    ? 'Past the original due date'
-                    : 'Pending work assigned to you',
-                onRefresh: refresh,
-              ),
-            ),
-          ],
-        ),
-        Column(
-          children: [
-            _FilterBar(
-              options: const {
-                'all': 'All',
-                'service_job': 'Service jobs',
-                'complaint': 'Complaints',
-                'workflow': 'Workflow',
-              },
-              selected: completedFilter,
-              onSelected: (value) => setState(() => completedFilter = value),
-            ),
-            Expanded(
-              child: _ClosedWorkList(
-                key: ValueKey('closed$reload'),
-                future: loadClosedWork(),
-                filter: completedFilter,
-                onRefresh: refresh,
-              ),
-            ),
-          ],
-        ),
-      ],
+      children: [for (final tab in widget.tabs) _tabBody(tab)],
     ),
   );
 }
@@ -947,7 +1073,7 @@ class _TaskDetailsState extends State<_TaskDetails> {
       delayReason.clear();
       assignedTo = null;
       error = null;
-    } on DioException catch (exception) {
+    } catch (exception) {
       error = apiErrorMessage(exception, 'Unable to open this task.');
     }
     if (mounted) setState(() => loading = false);
@@ -1244,7 +1370,7 @@ class _TaskDetailsState extends State<_TaskDetails> {
           'action': 'update',
           'status': updateStatus,
           'reassign': assigning ? 1 : 0,
-          'next_follow_up_at': nextFollowUpAt?.toIso8601String(),
+          'next_follow_up_at': nextFollowUpAt?.toUtc().toIso8601String(),
           if (followUpRevisesDue && followUpChanged)
             'delay_reason': delayReason.text.trim(),
           'remark': remark.text.trim(),
@@ -1290,7 +1416,8 @@ class _TaskDetailsState extends State<_TaskDetails> {
 
     final currentUserId = context.read<AuthController>().user?['id'];
     final closed = task?['status'] == 'closed';
-    final canAct = !closed && task?['assigned_to'] == currentUserId;
+    final canAct =
+        !closed && '${task?['assigned_to']}' == '${currentUserId ?? ''}';
     final actions = List<dynamic>.from(task?['actions'] ?? []);
     final due = DateTime.tryParse(task?['due_at']?.toString() ?? '');
     final overdue = !closed && due != null && due.isBefore(DateTime.now());
@@ -1851,30 +1978,44 @@ class _ActionTileState extends State<_ActionTile> {
                       ),
                     ),
                   ],
-                  for (final file in List<dynamic>.from(
+                  for (final (index, file) in List<dynamic>.from(
                     action['attachments'] ?? [],
-                  ))
+                  ).indexed)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            LucideIcons.paperclip,
-                            size: 13,
-                            color: AppColors.primary,
-                          ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              file['name']?.toString() ?? 'Attachment',
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                      child: InkWell(
+                        onTap: () => _openTaskAttachment(
+                          context,
+                          action: action,
+                          index: index,
+                          file: file is Map ? file : const {},
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                LucideIcons.paperclip,
+                                size: 13,
                                 color: AppColors.primary,
-                                fontSize: 12,
                               ),
-                            ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  file is Map
+                                      ? file['name']?.toString() ?? 'Attachment'
+                                      : 'Attachment',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.primary,
+                                    fontSize: 12,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                 ],

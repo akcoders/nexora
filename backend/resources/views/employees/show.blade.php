@@ -8,9 +8,12 @@
         $verification = $profile->verification ?? [];
         $identity = collect($profile->identity_documents ?? [])->filter();
         $mask = fn(?string $value) => $value ? str_repeat('•', max(strlen($value) - 4, 0)).substr($value, -4) : '—';
-        $address = fn($block) => collect([data_get($block,'line1'), data_get($block,'city'), data_get($block,'district'), data_get($block,'state'), data_get($block,'pin')])->filter()->join(', ');
+        $address = fn($block) => collect([data_get($block,'line1'), data_get($block,'line2'), data_get($block,'city'), data_get($block,'district'), data_get($block,'state'), data_get($block,'pin')])->filter()->join(', ');
         $tenure = $profile->date_of_joining ? $profile->date_of_joining->diffForHumans(now(), ['parts' => 2, 'short' => true, 'syntax' => \Carbon\CarbonInterface::DIFF_ABSOLUTE]) : null;
-        $statusTone = ['active'=>'success','inactive'=>'secondary','on_leave'=>'warning','suspended'=>'danger'][$employee->status] ?? 'secondary';
+        $statusTone = ['active'=>'success','inactive'=>'secondary','on_leave'=>'warning','suspended'=>'danger','resigned'=>'secondary','terminated'=>'danger','retired'=>'secondary'][$employee->status] ?? 'secondary';
+        $passportExpiry = data_get($profile->identity_documents, 'passport_expiry');
+        $age = $profile->date_of_birth?->age;
+        $yearsOfService = $profile->date_of_joining && $profile->date_of_joining->isPast() ? round($profile->date_of_joining->floatDiffInYears($profile->lastWorkingDate() && $profile->lastWorkingDate()->isPast() ? $profile->lastWorkingDate() : now()), 1) : null;
         $employment = $profile->employmentStatus();
         $family = $profile->emergency_family ?? [];
         $dependents = collect(data_get($family, 'dependents', []))->filter(fn ($d) => is_array($d) && filled($d['name'] ?? null));
@@ -21,7 +24,8 @@
         $currentAddress = $address($profile->current_address);
         $permanentAddress = $address($profile->permanent_address);
     @endphp
-    @if(session('temporary_password'))<div class="alert alert-warning nx-flash border-0 shadow-sm d-flex align-items-start gap-2"><i data-lucide="key-round" style="width:18px;flex:0 0 auto;margin-top:2px"></i><div><strong>Temporary password:</strong> <code class="notranslate">{{ session('temporary_password') }}</code> — share it securely once. The employee can change it from their profile.</div></div>@endif
+    @if(session('temporary_password'))<div class="alert alert-warning nx-flash border-0 shadow-sm d-flex align-items-start gap-2"><i data-lucide="key-round" style="width:18px;flex:0 0 auto;margin-top:2px"></i><div><strong>Default password:</strong> <code class="notranslate">{{ session('temporary_password') }}</code> — share it securely. The employee must choose their own password at first sign-in (web or mobile app).</div></div>@endif
+    @if($errors->resetPassword->any())<div class="alert alert-danger nx-flash border-0 shadow-sm">{{ $errors->resetPassword->first() }}</div>@endif
 
     <div class="nx-card nx-employee-hero-card mb-3">
         <div class="nx-card-body d-flex flex-wrap align-items-center gap-4">
@@ -36,6 +40,7 @@
             </div>
             <div class="nx-page-actions align-self-start">
                 <a class="btn btn-light border" href="{{ route('employees.index') }}"><i data-lucide="arrow-left"></i>All employees</a>
+                @if((auth()->user()->can('employees.update') || auth()->user()->can('users.update')) && ! $employee->is(auth()->user()))<button class="btn btn-light border" data-bs-toggle="modal" data-bs-target="#passwordModal" data-password-url="{{ route('users.password', $employee) }}" data-password-name="{{ $employee->name }}"><i data-lucide="key-round"></i>Change password</button>@endif
                 @can('employees.update')<a class="btn btn-primary" href="{{ route('employees.edit',$employee) }}"><i data-lucide="square-pen"></i>Edit profile</a>@endcan
             </div>
         </div>
@@ -104,6 +109,7 @@
                     @if($identity->isNotEmpty() || !empty($verification['uan']) || !empty($verification['esic']))
                     <dl class="nx-dl mt-3">
                         @foreach(['aadhaar'=>'Aadhaar','pan'=>'PAN','passport'=>'Passport','driving_licence'=>'Driving licence','voter_id'=>'Voter ID'] as $key=>$label)@if($identity->get($key))<div><dt>{{ $label }}</dt><dd class="notranslate">{{ in_array($key,['aadhaar']) ? $mask($identity->get($key)) : $identity->get($key) }}</dd></div>@endif @endforeach
+                        @if($passportExpiry)@php $passportExpired = \Illuminate\Support\Carbon::parse($passportExpiry)->isPast(); @endphp<div><dt>Passport expiry</dt><dd @class(['text-danger' => $passportExpired])>{{ $date($passportExpiry) }}@if($passportExpired) · expired @endif</dd></div>@endif
                         @if(!empty($verification['uan']))<div><dt>UAN</dt><dd class="notranslate">{{ $verification['uan'] }}</dd></div>@endif
                         @if(!empty($verification['esic']))<div><dt>ESIC</dt><dd class="notranslate">{{ $verification['esic'] }}</dd></div>@endif
                     </dl>
@@ -116,7 +122,7 @@
                 <div class="nx-card-header"><h3 class="nx-card-title"><i data-lucide="briefcase-business"></i>Employment & contact</h3></div>
                 <div class="nx-card-body">
                     <dl class="nx-dl">
-                        @foreach(['Login email'=>$employee->email,'Phone'=>$employee->phone,'Permanent email'=>$profile->personal_email,'Role'=>$employee->getRoleNames()->join(', '),'Joining date'=>$profile->date_of_joining?->format('d M Y'),'Employment status'=>$employment['label'].($employment['detail'] ? ' · '.$employment['detail'] : ''),'Category'=>$profile->employee_category,'Job grade'=>$profile->job_grade,'Reporting manager'=>$profile->reportingManager?->name,'Date of birth'=>$profile->date_of_birth?->format('d M Y'),'Gender'=>$profile->gender ? str($profile->gender)->headline()->value() : null,'Blood group'=>$profile->blood_group] as $label=>$value)
+                        @foreach(['Login email'=>$employee->email,'Phone'=>$employee->phone,'Permanent email'=>$profile->personal_email,'Role'=>$employee->getRoleNames()->join(', '),'Joining date'=>$profile->date_of_joining?->format('d M Y'),'Employment status'=>$employment['label'].($employment['detail'] ? ' · '.$employment['detail'] : ''),'Category'=>$profile->employee_category,'Job grade'=>$profile->job_grade,'Reporting manager'=>$profile->reportingManager?->name,'Years of service'=>$yearsOfService !== null ? $yearsOfService.' years' : null,'Date of birth'=>$profile->date_of_birth ? $profile->date_of_birth->format('d M Y').' · '.$age.' years' : null,'Marital status'=>$profile->marital_status ? str($profile->marital_status)->headline()->value() : null,'Spouse name'=>data_get($family,'spouse_name'),'Gender'=>$profile->gender ? str($profile->gender)->headline()->value() : null,'Blood group'=>$profile->blood_group] as $label=>$value)
                         <div><dt>{{ $label }}</dt><dd @class(['text-muted-empty' => blank($value)])>{{ filled($value) ? $value : '—' }}</dd></div>
                         @endforeach
                     </dl>
@@ -125,7 +131,7 @@
                         <div><dt>Current address</dt><dd @class(['text-muted-empty' => blank($currentAddress)])>{{ $currentAddress ?: '—' }}</dd></div>
                         <div><dt>Permanent address</dt><dd @class(['text-muted-empty' => blank($permanentAddress)])>{{ $permanentAddress ?: '—' }}</dd></div>
                         @foreach($profile->emergencyContacts() as $index => $contact)<div><dt>Emergency contact {{ $index + 1 }}</dt><dd>{{ $contact['name'] ?? '' }}@if(!empty($contact['relation'])) ({{ $contact['relation'] }})@endif · <span class="notranslate">{{ $contact['mobile'] ?? '' }}</span></dd></div>@endforeach
-                        <div><dt>Dependents</dt><dd @class(['text-muted-empty' => blank(data_get($family,'dependents_count')) && $dependents->isEmpty()])>{{ data_get($family,'dependents_count') ?? '—' }}@if($dependents->isNotEmpty()) · {{ $dependents->map(fn ($d) => trim($d['name'].' ('.collect([isset($d['gender']) ? str($d['gender'])->headline() : null, isset($d['age']) ? $d['age'].' yrs' : null])->filter()->join(', ').')', ' ()'))->join(', ') }}@endif</dd></div>
+                        <div><dt>Dependents</dt><dd @class(['text-muted-empty' => blank(data_get($family,'dependents_count')) && $dependents->isEmpty()])>{{ data_get($family,'dependents_count') ?? '—' }}@if($dependents->isNotEmpty()) · {{ $dependents->map(fn ($d) => trim($d['name'].' ('.collect([$d['relation'] ?? null, isset($d['gender']) ? str($d['gender'])->headline() : null, isset($d['age']) ? $d['age'].' yrs' : null, $d['status'] ?? null])->filter()->join(', ').')', ' ()'))->join(', ') }}@endif</dd></div>
                     </dl>
                 </div>
             </section>
@@ -140,6 +146,7 @@
                     </dl>
                 </div>
             </section>
+            @include('employees.partials.master-details')
             <section class="nx-card mb-3">
                 <div class="nx-card-header"><h3 class="nx-card-title"><i data-lucide="laptop"></i>Assigned assets & tools</h3></div>
                 <div class="nx-card-body">
@@ -156,6 +163,25 @@
             </section>
         </div>
         <div class="col-xl-4">
+            <section class="nx-card mb-3">
+                <div class="nx-card-header"><h3 class="nx-card-title"><i data-lucide="list-checks"></i>Profile completeness</h3><span class="nx-count notranslate">{{ $completion['percent'] }}%</span></div>
+                <div class="nx-card-body">
+                    <div class="progress mb-2" style="height:8px" role="progressbar" aria-label="Profile completeness" aria-valuenow="{{ $completion['percent'] }}" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar bg-{{ $completion['percent'] >= 80 ? 'success' : ($completion['percent'] >= 40 ? 'primary' : 'warning') }}" style="width:{{ $completion['percent'] }}%"></div></div>
+                    <p class="small text-secondary mb-3">{{ $completion['filled'] }} of {{ $completion['total'] }} master fields filled.</p>
+                    @foreach($completion['steps'] as $step)
+                    <div class="d-flex align-items-center gap-2 small py-1"><span class="flex-grow-1 text-truncate">{{ $step['step'] }}. {{ $step['label'] }}</span><div class="progress" style="height:5px;width:72px"><div class="progress-bar bg-{{ $step['percent'] >= 80 ? 'success' : ($step['percent'] >= 40 ? 'primary' : 'warning') }}" style="width:{{ $step['percent'] }}%"></div></div><strong class="notranslate text-end" style="width:38px">{{ $step['percent'] }}%</strong></div>
+                    @endforeach
+                    @can('employees.update')@if($completion['percent'] < 100)<a class="btn btn-sm btn-outline-primary w-100 mt-3" href="{{ route('employees.edit',$employee) }}"><i data-lucide="square-pen" style="width:15px"></i> Complete the profile</a>@endif @endcan
+                </div>
+            </section>
+            <section class="nx-card mb-3">
+                <div class="nx-card-header"><h3 class="nx-card-title"><i data-lucide="history"></i>Record</h3></div>
+                <div class="nx-card-body small">
+                    <div class="d-flex justify-content-between py-1"><span class="text-secondary">Created</span><strong>{{ $profile->created_at?->format('d M Y') ?? '—' }}</strong></div>
+                    <div class="d-flex justify-content-between py-1"><span class="text-secondary">Last modified</span><strong>{{ $profile->updated_at?->format('d M Y, h:i A') ?? '—' }}</strong></div>
+                    <div class="d-flex justify-content-between py-1"><span class="text-secondary">Password</span><strong>{{ $employee->must_change_password ? 'Temporary - change pending' : ($employee->password_changed_at ? 'Changed '.$employee->password_changed_at->format('d M Y') : 'Set') }}</strong></div>
+                </div>
+            </section>
             <section class="nx-card mb-3">
                 <div class="nx-card-header"><h3 class="nx-card-title"><i data-lucide="map-pin-check"></i>Assigned premises</h3><span class="nx-count notranslate">{{ $employee->premises->count() }}</span></div>
                 <div class="nx-card-body">
@@ -179,4 +205,5 @@
             </section>
         </div>
     </div>
+    <x-password-reset-modal />
 </x-app-layout>

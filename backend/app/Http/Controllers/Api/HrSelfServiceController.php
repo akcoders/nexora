@@ -8,6 +8,8 @@ use App\Models\Holiday;
 use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Notifications\GeneralNotification;
+use App\Support\Notifier;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonPeriod;
 use Illuminate\Http\JsonResponse;
@@ -109,6 +111,8 @@ class HrSelfServiceController extends Controller
             return $leaveRequest;
         });
 
+        Notifier::holdersOf('leaves.approve', new GeneralNotification('Leave request to review', $request->user()->name.' · '.$leaveRequest->from_date->format('d M').' – '.$leaveRequest->to_date->format('d M Y').' ('.(float) $leaveRequest->total_days.' days)', 'leave_review', ['leave_request_id' => $leaveRequest->id], 'calendar-clock', route('hr.index')), $request->user());
+
         return response()->json(['message' => 'Leave request submitted for approval.', 'leave_request' => $leaveRequest->load('leaveType')], 201);
     }
 
@@ -131,6 +135,8 @@ class HrSelfServiceController extends Controller
             'receipt_path' => $request->file('receipt')->store('expense-receipts', 'public'),
             'status' => 'pending',
         ]);
+
+        Notifier::holdersOf('vouchers.approve', new GeneralNotification('Expense voucher to review', $request->user()->name.' · '.$voucher->voucher_no.' · ₹'.number_format((float) $voucher->amount, 2), 'expense_review', ['expense_voucher_id' => $voucher->id], 'receipt', route('hr.index')), $request->user());
 
         return response()->json(['message' => 'Expense voucher submitted for approval.', 'voucher' => $voucher], 201);
     }
