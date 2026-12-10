@@ -24,7 +24,10 @@ class HrTab {
 }
 
 String _date(dynamic raw, [String pattern = 'd MMM yyyy']) {
-  final date = DateTime.tryParse(raw?.toString() ?? '');
+  final value = raw?.toString() ?? '';
+  // API date columns are calendar dates, not instants. Parse them locally so
+  // the device timezone cannot shift the displayed day.
+  final date = DateTime.tryParse(value.length >= 10 ? value.substring(0, 10) : value);
   return date == null
       ? (raw?.toString() ?? '—')
       : DateFormat(pattern).format(date);
