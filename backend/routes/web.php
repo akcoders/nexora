@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AdminAttendanceController;
+use App\Http\Controllers\AttendanceDayStatusRepairController;
 use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\ComplaintController;
 use App\Http\Controllers\ComplaintMasterController;
@@ -78,6 +79,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/service-jobs/{service_job}/report', [ServiceDocumentController::class, 'report'])->name('service-jobs.report');
     Route::get('/service-jobs/{service_job}/proforma', [ServiceDocumentController::class, 'proforma'])->name('service-jobs.proforma');
     Route::get('/attendance', [AdminAttendanceController::class, 'index'])->name('attendance.index');
+    Route::get('/attendance/fix-half-days', [AttendanceDayStatusRepairController::class, 'index'])->name('attendance.half-day-fix');
+    Route::post('/attendance/fix-half-days', [AttendanceDayStatusRepairController::class, 'apply'])->name('attendance.half-day-fix.apply');
     Route::post('/attendance/{attendance}/review', [AdminAttendanceController::class, 'review'])->name('attendance.review');
     Route::post('/premises', [PremisesController::class, 'store'])->name('premises.store');
     Route::put('/premises/{premises}', [PremisesController::class, 'update'])->name('premises.update');
