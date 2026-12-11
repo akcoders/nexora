@@ -9,8 +9,8 @@ class ApiClient {
         BaseOptions(
           baseUrl: Env.baseUrl,
           connectTimeout: const Duration(seconds: 15),
-          sendTimeout: const Duration(seconds: 60),
-          receiveTimeout: const Duration(seconds: 60),
+          sendTimeout: const Duration(minutes: 3),
+          receiveTimeout: const Duration(minutes: 3),
           headers: {'Accept': 'application/json'},
         ),
       ) {
