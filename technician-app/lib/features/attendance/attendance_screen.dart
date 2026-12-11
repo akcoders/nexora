@@ -849,7 +849,7 @@ class _AttendanceCalendar extends StatelessWidget {
           if (rules.isNotEmpty) ...[
             const SizedBox(height: 14),
             NoticeBox(
-              'Full day: check in by ${rules['check_in_time']} + ${rules['check_in_grace_minutes']} min grace, check out at ${rules['checkout_time']} (early grace ${rules['checkout_grace_minutes']} min).',
+              'Attendance follows your assigned premises shift. Check-in grace: ${rules['check_in_grace_minutes']} min; checkout grace: ${rules['checkout_grace_minutes']} min.',
               tone: Tone.info,
               icon: LucideIcons.info,
             ),
