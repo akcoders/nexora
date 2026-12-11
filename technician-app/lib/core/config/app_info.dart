@@ -6,6 +6,6 @@ class AppInfo {
 
   /// Build number, the part after `+` in pubspec.yaml. The server offers an
   /// update when it has a higher build than this.
-  static const int build = 8;
+  static const int build = 9;
   static const String name = 'Nexora Field Service';
 }
