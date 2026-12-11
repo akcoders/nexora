@@ -260,11 +260,8 @@ class DatabaseSeeder extends Seeder
             'company_name' => 'Classic Cooling Systems Pvt. Ltd.',
             'company_short_name' => 'Classic Field Service',
             'default_geofence_radius' => '5',
-            'attendance_check_in_time' => '09:00',
             'attendance_check_in_grace_minutes' => '15',
-            'attendance_checkout_time' => '18:00',
             'attendance_checkout_grace_minutes' => '15',
-            'auto_checkout_time' => '23:59',
             'require_attendance_for_tasks' => '1',
         ])->each(fn ($value, $key) => Setting::firstOrCreate(['key' => $key], ['value' => $value, 'group' => str_starts_with($key, 'company_') ? 'company' : 'operations']));
 

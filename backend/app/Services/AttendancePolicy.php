@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Attendance;
+use App\Models\Premises;
 use App\Models\Setting;
 use Carbon\CarbonInterface;
 
@@ -11,20 +12,17 @@ class AttendancePolicy
     public function rules(): array
     {
         return [
-            'check_in_time' => (string) Setting::valueFor('attendance_check_in_time', '09:00'),
             'check_in_grace_minutes' => (int) Setting::valueFor('attendance_check_in_grace_minutes', 15),
-            'checkout_time' => (string) Setting::valueFor('attendance_checkout_time', '18:00'),
             'checkout_grace_minutes' => (int) Setting::valueFor('attendance_checkout_grace_minutes', 15),
-            'auto_checkout_time' => (string) Setting::valueFor('auto_checkout_time', '23:59'),
         ];
     }
 
-    public function checkInDayStatus(CarbonInterface $checkedInAt): string
+    public function checkInDayStatus(CarbonInterface $checkedInAt, ?Premises $premises): string
     {
         $rules = $this->rules();
         $deadline = $checkedInAt->copy()
             ->startOfDay()
-            ->setTimeFromTimeString($rules['check_in_time'])
+            ->setTimeFromTimeString($premises?->shift_start ?: '09:00')
             ->addMinutes($rules['check_in_grace_minutes']);
 
         return $checkedInAt->lte($deadline) ? 'full_day' : 'half_day';
@@ -37,9 +35,10 @@ class AttendancePolicy
         }
 
         $rules = $this->rules();
+        $premises = $attendance->premises;
         $earliestFullDayCheckout = $checkedOutAt->copy()
             ->startOfDay()
-            ->setTimeFromTimeString($rules['checkout_time'])
+            ->setTimeFromTimeString($premises?->shift_end ?: '18:00')
             ->subMinutes($rules['checkout_grace_minutes']);
 
         return $checkedOutAt->gte($earliestFullDayCheckout) ? 'full_day' : 'half_day';

@@ -72,7 +72,7 @@ class AttendanceController extends Controller
             'selfie_path' => $request->file('selfie')->store('attendance/'.today()->format('Y/m'), 'public'),
             'remark' => $validated['remark'] ?? null,
             'status' => $inside ? 'approved' : 'pending',
-            'day_status' => $policy->checkInDayStatus($checkedInAt),
+            'day_status' => $policy->checkInDayStatus($checkedInAt, $premises),
         ]);
 
         ActivityLog::create(['user_id' => $request->user()->id, 'event' => 'attendance.checked_in', 'subject_type' => Attendance::class, 'subject_id' => $attendance->id, 'properties' => ['inside' => $inside, 'distance' => round($distance)], 'ip_address' => $request->ip()]);
@@ -93,7 +93,7 @@ class AttendanceController extends Controller
             'selfie' => ['nullable', 'image', 'max:5120'],
             'remark' => ['nullable', 'string', 'max:1000'],
         ]);
-        $attendance = Attendance::where('user_id', $request->user()->id)->whereDate('attendance_date', today())->first();
+        $attendance = Attendance::with('premises')->where('user_id', $request->user()->id)->whereDate('attendance_date', today())->first();
         abort_unless($attendance, 422, 'Check in before checking out.');
         abort_if($attendance->checked_out_at, 422, 'Already checked out.');
         [$premises, $distance] = $this->nearestPremises($request, (float) $validated['latitude'], (float) $validated['longitude']);

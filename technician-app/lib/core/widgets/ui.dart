@@ -64,9 +64,12 @@ String apiErrorMessage(
       return data['message'].toString();
     }
     if (error.type == DioExceptionType.connectionError ||
-        error.type == DioExceptionType.connectionTimeout ||
-        error.type == DioExceptionType.receiveTimeout) {
+        error.type == DioExceptionType.connectionTimeout) {
       return 'No connection. Check your internet and try again.';
+    }
+    if (error.type == DioExceptionType.sendTimeout ||
+        error.type == DioExceptionType.receiveTimeout) {
+      return 'The server took too long to respond. Please try again.';
     }
     return fallback;
   }
