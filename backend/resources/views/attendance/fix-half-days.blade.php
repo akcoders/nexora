@@ -7,7 +7,7 @@
         <div>
             <div class="nx-page-kicker">HR & people</div>
             <h2>Correct qualifying half days</h2>
-            <p>Preview records whose check-in and checkout meet the assigned premises shift and grace periods.</p>
+            <p>Records without checkout are checked against the premises check-in shift and grace. Records with checkout are checked against both shift times.</p>
         </div>
     </div>
 

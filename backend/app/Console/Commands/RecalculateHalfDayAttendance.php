@@ -11,7 +11,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 
 #[Signature('attendance:fix-half-days {--from= : Only include attendance on or after this date (YYYY-MM-DD)} {--to= : Only include attendance on or before this date (YYYY-MM-DD)} {--employee-code= : Only include this employee code} {--apply : Save qualifying corrections (default is preview only)}')]
-#[Description('Preview or correct half-day records that meet their premises shift and grace periods')]
+#[Description('Preview or correct half-day records using their premises shift and grace periods')]
 class RecalculateHalfDayAttendance extends Command
 {
     public function handle(): int
@@ -40,7 +40,6 @@ class RecalculateHalfDayAttendance extends Command
             ->with(['premises', 'user'])
             ->where('day_status', 'half_day')
             ->whereNotNull('checked_in_at')
-            ->whereNotNull('checked_out_at')
             ->where('status', '!=', 'rejected')
             ->when($from, fn (Builder $query) => $query->whereDate('attendance_date', '>=', $from))
             ->when($to, fn (Builder $query) => $query->whereDate('attendance_date', '<=', $to))
@@ -60,14 +59,22 @@ class RecalculateHalfDayAttendance extends Command
                     ->startOfDay()
                     ->setTimeFromTimeString($premises->shift_start ?: '09:00')
                     ->addMinutes($checkInGraceMinutes);
-                $earliestFullDayCheckout = $attendance->checked_out_at->copy()
-                    ->startOfDay()
-                    ->setTimeFromTimeString($premises->shift_end ?: '18:00')
-                    ->subMinutes($checkoutGraceMinutes);
-
-                if ($attendance->checked_in_at->gt($checkInDeadline) || $attendance->checked_out_at->lt($earliestFullDayCheckout)) {
+                if ($attendance->checked_in_at->gt($checkInDeadline)) {
                     continue;
                 }
+
+                if ($attendance->checked_out_at !== null) {
+                    $earliestFullDayCheckout = $attendance->checked_out_at->copy()
+                        ->startOfDay()
+                        ->setTimeFromTimeString($premises->shift_end ?: '18:00')
+                        ->subMinutes($checkoutGraceMinutes);
+
+                    if ($attendance->checked_out_at->lt($earliestFullDayCheckout)) {
+                        continue;
+                    }
+                }
+
+                $checkoutTime = $attendance->checked_out_at?->format('h:i A') ?? 'Not checked out';
 
                 $this->line(sprintf(
                     '%s | %s (%s) | %s | %s → %s | half_day → full_day',
@@ -76,7 +83,7 @@ class RecalculateHalfDayAttendance extends Command
                     $attendance->user->employee_code,
                     $premises->name,
                     $attendance->checked_in_at->format('h:i A'),
-                    $attendance->checked_out_at->format('h:i A'),
+                    $checkoutTime,
                 ));
 
                 if ($apply) {
