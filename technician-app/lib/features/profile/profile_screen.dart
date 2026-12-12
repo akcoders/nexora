@@ -34,9 +34,13 @@ class ProfileScreen extends StatelessWidget {
     final profile = user['employee_profile'] is Map
         ? Map<String, dynamic>.from(user['employee_profile'])
         : const {};
-    final joined = DateTime.tryParse(
-      profile['date_of_joining']?.toString() ?? '',
-    );
+    final joiningDate = profile['date_of_joining']?.toString() ?? '';
+    final parsedJoiningDate = DateTime.tryParse(joiningDate);
+    final joined = parsedJoiningDate == null
+        ? null
+        : joiningDate.length > 10
+        ? parsedJoiningDate.toLocal()
+        : parsedJoiningDate;
     final name = user['name']?.toString() ?? 'Technician';
     final roles = List<dynamic>.from(
       user['roles'] ?? [],

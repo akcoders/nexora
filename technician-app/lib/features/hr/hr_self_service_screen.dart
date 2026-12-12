@@ -24,7 +24,15 @@ class HrTab {
 }
 
 String _date(dynamic raw, [String pattern = 'd MMM yyyy']) {
-  final date = DateTime.tryParse(raw?.toString() ?? '');
+  final value = raw?.toString() ?? '';
+  // Laravel serializes date casts as UTC ISO timestamps. Convert those back
+  // to the device's calendar date; parse date-only values without a timezone.
+  final parsed = DateTime.tryParse(value);
+  final date = parsed == null
+      ? null
+      : value.length > 10
+      ? parsed.toLocal()
+      : parsed;
   return date == null
       ? (raw?.toString() ?? '—')
       : DateFormat(pattern).format(date);
